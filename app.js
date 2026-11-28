@@ -163,7 +163,7 @@ async function getDoc(key) {
 async function renderPage(key, p) {
   const doc = await getDoc(key), page = await doc.getPage(p), dpr = Math.min(2, window.devicePixelRatio || 1);
   const base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: (900 / base.width) * dpr });
-  const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; c.setAttribute("aria-label", "Page " + p);
+  const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; c._s = vp.width / base.width; c.setAttribute("aria-label", "Page " + p);
   await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise; return c;
 }
 async function showPages(elId, pid, kind, range) {
@@ -174,13 +174,26 @@ async function showPages(elId, pid, kind, range) {
   catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
   if ($(elId) !== el) return; el.innerHTML = ""; cs.forEach(c => el.appendChild(c));
 }
+async function showCrops(elId, pid, kind, crops) {
+  const el = $(elId); if (!el) return; const key = pid + ":" + kind;
+  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
+  el.innerHTML = `<div class="muted">Loading…</div>`; const out = [];
+  try {
+    for (const [p, y0, y1] of crops) {
+      const ck = key + ":" + p; if (!CANV.has(ck)) CANV.set(ck, await renderPage(key, p));
+      const full = CANV.get(ck), sc = full._s, top = Math.max(0, Math.floor(y0 * sc)), h = Math.min(full.height - top, Math.ceil((y1 - y0) * sc));
+      const c = document.createElement("canvas"); c.width = full.width; c.height = Math.max(1, h); c.getContext("2d").drawImage(full, 0, top, full.width, h, 0, 0, full.width, h); out.push(c);
+    }
+  } catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
+  if ($(elId) !== el) return; el.innerHTML = ""; out.forEach(c => el.appendChild(c));
+}
 async function importFiles(files) {
   const lib = await loadPdfjs(), out = [];
   for (const f of files) {
     try {
       const doc = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; let txt = "";
       for (let p = 1; p <= Math.min(3, doc.numPages); p++) { const tc = await (await doc.getPage(p)).getTextContent(); txt += " " + tc.items.map(i => i.str).join(" "); }
-      const norm = txt.replace(/[\s\u2013\u2014-]/g, ""), pap = B.papers.find(x => norm.includes(x.code)), ms = /markscheme/i.test(txt);
+      const norm = txt.replace(/[\s\u2013\u2014-]/g, ""), pap = B.papers.find(x => norm.includes(x.code) || (x.alt && norm.includes(x.alt))), ms = /markscheme/i.test(txt);
       if (!pap) { out.push(`${f.name}: not recognised`); continue; }
       const key = pap.id + ":" + (ms ? "ms" : "q"); await IDB.put(key, f); HAVE.add(key); DOCS.delete(key);
       [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k));
@@ -191,13 +204,13 @@ async function importFiles(files) {
 }
 function ibRun(nid) { const qs = NODE[nid].ib.slice().sort((a, b) => (ST.q[a.id] ? 1 : 0) - (ST.q[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
 function vPapers() {
-  const all = Object.values(QS).filter(q => q.ib), done = all.filter(q => ST.q[q.id]).length;
+  const all = Object.values(QS).filter(q => q.ib && q.ib.L), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
   <label class="btn pri" style="margin-top:8px">Load PDFs (question papers and markschemes)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
-  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Each question is also listed under its topics on the Math AI HL page.</p></div>
+  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB question parts done. Every part is also listed under its own topics on the Math AI HL page, cropped to just that part.</p></div>
   ${B.papers.map(p => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
    return `<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
-   <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">Practise</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
+   <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row" style="margin-top:4px;gap:4px">${q.parts.map(pt => { const pid = id + pt.L, po = ST.q[pid]; return `<button class="sm ${po ? (po.sc === po.mx ? "t-pd" : "t-w") : ""}" title="${pt.m} marks: ${esc(pt.nodes.map(n => NODE[n].name).join(", "))}" data-ibq="${pid}">(${pt.L})</button>`; }).join("")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">Whole question</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
 }
 
 /* ---------------- HUD ---------------- */
@@ -347,12 +360,12 @@ function curScore() { const q = QS[P.ids[P.i]]; return q.pts ? q.pts.reduce((a, 
 function vPlay() {
   if (P.i >= P.ids.length) return vDone();
   const q = QS[P.ids[P.i]], n = NODE[q.n], o = ST.q[q.id], sc = curScore();
-  const ms = q.ib ? `${q.ib.mp ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
+  const ms = q.ib ? `${q.ib.mc ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
     : `<div>${q.a}</div><div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span>${Array.from({ length: q.m + 1 }, (_, k) => `<button class="sm ${P.step === k ? "pri" : ""}" data-step="${k}">${k}</button>`).join("")}</div>`;
   return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="timer" id="tm"></div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
   <div class="chips" style="margin-bottom:12px"><span class="chip" style="color:var(--${SUB[q.s].color});border-color:var(--${SUB[q.s].color})">${esc(SUB[q.s].name)}</span><span class="chip">${esc(q.p)}</span><span class="chip">${q.m} mark${q.m > 1 ? "s" : ""}</span><span class="chip">${pips(q.d)}</span><span class="chip">~${Math.max(1, Math.round(q.m * MPM[q.s]))} min</span>${o ? `<span class="chip">Last: ${o.sc}/${o.mx}</span>` : ""}</div>
-  ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q} · ${q.m} marks · ${esc(q.ib.title)}. The pages may also show the end of the previous question or the start of the next one.</div><div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
+  ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
   ${!P.shown ? `<p class="muted">Answer on paper first, like in the exam. Then mark yourself honestly.</p><div class="row"><button class="pri" data-act="show">Show markscheme</button><button data-act="skip">Skip</button><button data-act="quit">End run</button></div>`
   : `<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
     ${sc < q.m ? `<p style="margin:14px 0 0;font-weight:600">Why did you lose ${q.m - sc === 1 ? "that mark" : "those marks"}?</p><div class="causes">${CAUSES.map(c => `<button data-cause="${esc(c)}" class="${P.cause === c ? "on" : ""}">${c}</button>`).join("")}</div><textarea id="note" placeholder="Optional: the rule you missed, in one line"></textarea>` : ""}
@@ -394,7 +407,7 @@ function render() {
   hud(); const v = $("view"), r = route;
   v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "papers" ? vPapers() : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "settings" ? vSettings() : vHome();
   clearInterval(tick);
-  if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const q = QS[P.ids[P.i]]; showPages("pdfq", q.ib.paper, "q", q.ib.qp); if (P.shown && q.ib.mp) showPages("pdfm", q.ib.paper, "ms", q.ib.mp); }
+  if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const b = QS[P.ids[P.i]].ib; if (b.stem) showCrops("pdfstem", b.paper, "q", b.stem); if (P.prev === P.ids[P.i] && b.prev.length) showCrops("pdfprev", b.paper, "q", b.prev); showCrops("pdfq", b.paper, "q", b.qc); if (P.shown && b.mc) showCrops("pdfm", b.paper, "ms", b.mc); }
   if (P && P.i < P.ids.length) {
     const q = QS[P.ids[P.i]], lim = P.mode === "mock" ? P.limit : q.m * MPM[q.s] * 60e3;
     const upd = () => { const el = $("tm"); if (!el) { clearInterval(tick); return; } const s = Date.now() - (P.mode === "mock" ? P.t0 : P.qs), left = P.mode === "mock" ? lim - s : s, a = Math.abs(left);
@@ -430,6 +443,7 @@ document.addEventListener("click", e => {
   if (d.tdel) return modal("Delete this test?", "Your progress on the topics stays. Only the test is removed.", "Delete", () => { L.tests = L.tests.filter(x => x.id !== d.tdel); L.testsDirty = true; store(); queuePush(); go("tests"); });
   const a = d.act; if (!a) return;
   if (a === "reviews") return startRun(due(), "Reviews", "review");
+  if (a === "prev") { const id = P.ids[P.i]; P.prev = P.prev === id ? null : id; render(); return; }
   if (a === "show") { P.shown = true; render(); const m = document.querySelector(".ms"); if (m) m.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
   if (a === "allpts") { QS[P.ids[P.i]].pts.forEach((_, i) => P.ticks.add(i)); return render(); }
   if (a === "nopts") { P.ticks.clear(); return render(); }
@@ -467,7 +481,18 @@ async function boot() {
   catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
   for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [], ib: [] }); ORDER[s.id].push(n.id); } }
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
-  for (const p of B.papers || []) { PAPER[p.id] = p; for (const x of p.qs) { const q = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: "math", p: p.id.includes("P3") ? "P3" : "P2", m: x.m, d: 3, ib: { paper: p.id, q: x.n, qp: x.qp, mp: x.mp, title: x.title, label: p.label } }; QS[q.id] = q; x.nodes.forEach(n => NODE[n].ib.push(q)); } }
+  for (const p of B.papers || []) {
+    PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : "P2";
+    for (const x of p.qs) {
+      QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: "math", p: pp, m: x.m, d: 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
+      let prev = [];
+      for (const pt of x.parts) {
+        const id = `ib:${p.id}:${x.n}${pt.L}`;
+        const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : 2, ib: { paper: p.id, q: x.n, L: pt.L, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
+        QS[id] = q; pt.nodes.forEach(n => NODE[n] && NODE[n].ib.push(q)); prev = prev.concat(pt.q);
+      }
+    }
+  }
   try { (await IDB.keys()).forEach(k => HAVE.add(k)); } catch (e) {}
   L = load();
   if (!L.tests.length && !L.seeded) { L.tests = B.presets.map(p => ({ id: p.id, name: p.name, s: p.subject, date: "", nodes: p.nodes.slice(), upd: Date.now() })); L.seeded = true; L.testsDirty = true; store(); }
