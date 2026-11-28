@@ -12,7 +12,7 @@ const safeUrl = u => /^https:\/\//.test(u || "") ? esc(u) : "";
 const dkey = t => new Date(t).toLocaleDateString("sv");
 const today = () => dkey(Date.now());
 
-let B, SUB = {}, NODE = {}, QS = {}, ORDER = {};
+let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set();
 let L, ST, LIVE = null, P = null, route = "home", filt = {}, syncState = "off", tick = null;
 
 /* ---------------- storage ---------------- */
@@ -143,13 +143,70 @@ const tagOf = st => `<span class="tag ${STATUS[st][1]}">${STATUS[st][0]}</span>`
 const daysLeft = t => t.date ? Math.ceil((new Date(t.date + "T23:59").getTime() - Date.now()) / DAY) : null;
 function readiness(t) { const ns = t.nodes.filter(n => NODE[n] && NODE[n].qs.length); if (!ns.length) return 0; return ns.filter(n => nodeStat(n).passed).length / ns.length; }
 
+/* ---------------- real IB papers (stored only in this browser) ---------------- */
+const IDB = {
+  db: null,
+  open() { return this.db || (this.db = new Promise((res, rej) => { const r = indexedDB.open("ibq-papers", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
+  async req(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const r = fn(db.transaction("files", mode).objectStore("files")); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  get(k) { return this.req("readonly", s => s.get(k)); }, put(k, v) { return this.req("readwrite", s => s.put(v, k)); },
+  del(k) { return this.req("readwrite", s => s.delete(k)); }, keys() { return this.req("readonly", s => s.getAllKeys()); }
+};
+let pdfjsP = null; const DOCS = new Map(), CANV = new Map();
+function loadPdfjs() {
+  return pdfjsP || (pdfjsP = new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = "vendor/pdf.min.js";
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js"; res(window.pdfjsLib); }; sc.onerror = rej; document.head.appendChild(sc); }));
+}
+async function getDoc(key) {
+  if (!DOCS.has(key)) DOCS.set(key, (async () => { const lib = await loadPdfjs(), blob = await IDB.get(key); return lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise; })());
+  return DOCS.get(key);
+}
+async function renderPage(key, p) {
+  const doc = await getDoc(key), page = await doc.getPage(p), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: (900 / base.width) * dpr });
+  const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; c.setAttribute("aria-label", "Page " + p);
+  await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise; return c;
+}
+async function showPages(elId, pid, kind, range) {
+  const el = $(elId); if (!el) return; const key = pid + ":" + kind;
+  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
+  el.innerHTML = `<div class="muted">Loading pages…</div>`; const cs = [];
+  try { for (let p = range[0]; p <= range[1]; p++) { const ck = key + ":" + p; if (!CANV.has(ck)) CANV.set(ck, await renderPage(key, p)); cs.push(CANV.get(ck)); } }
+  catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
+  if ($(elId) !== el) return; el.innerHTML = ""; cs.forEach(c => el.appendChild(c));
+}
+async function importFiles(files) {
+  const lib = await loadPdfjs(), out = [];
+  for (const f of files) {
+    try {
+      const doc = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; let txt = "";
+      for (let p = 1; p <= Math.min(3, doc.numPages); p++) { const tc = await (await doc.getPage(p)).getTextContent(); txt += " " + tc.items.map(i => i.str).join(" "); }
+      const norm = txt.replace(/[\s\u2013\u2014-]/g, ""), pap = B.papers.find(x => norm.includes(x.code)), ms = /markscheme/i.test(txt);
+      if (!pap) { out.push(`${f.name}: not recognised`); continue; }
+      const key = pap.id + ":" + (ms ? "ms" : "q"); await IDB.put(key, f); HAVE.add(key); DOCS.delete(key);
+      [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k));
+      out.push(`${pap.label}: ${ms ? "markscheme" : "question paper"} ✓`);
+    } catch (e) { out.push(`${f.name}: couldn't read`); }
+  }
+  return out;
+}
+function ibRun(nid) { const qs = NODE[nid].ib.slice().sort((a, b) => (ST.q[a.id] ? 1 : 0) - (ST.q[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
+function vPapers() {
+  const all = Object.values(QS).filter(q => q.ib), done = all.filter(q => ST.q[q.id]).length;
+  return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
+  <label class="btn pri" style="margin-top:8px">Load PDFs (question papers and markschemes)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
+  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Each question is also listed under its topics on the Math AI HL page.</p></div>
+  ${B.papers.map(p => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
+   return `<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
+   <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">Practise</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
+}
+
 /* ---------------- HUD ---------------- */
 function hud() {
   const l = lvlOf(ST.xp), lo = 100 * (l - 1) ** 2, hi = 100 * l ** 2;
   $("lvn").textContent = l; $("lvt").textContent = titleOf(l); $("xpb").style.width = ((ST.xp - lo) / (hi - lo) * 100) + "%";
   $("xpt").textContent = `${ST.xp} / ${hi} XP`; const s = streak(); $("stk").textContent = s + (s === 1 ? " day" : " days");
   const d = due().length, cur = P ? "" : route.split("-")[0] === "t" || route.split("-")[0] === "te" ? "tests" : route;
-  const items = [["home", "Home"], ...B.subjects.map(s => ["s-" + s.id, s.name]), ["tests", "Tests"], ["reviews", "Reviews" + (d ? `<span class="badge">${d}</span>` : "")], ["log", "Error log"], ["settings", "Settings"]];
+  const items = [["home", "Home"], ...B.subjects.map(s => ["s-" + s.id, s.name]), ["tests", "Tests"], ["papers", "Past papers"], ["reviews", "Reviews" + (d ? `<span class="badge">${d}</span>` : "")], ["log", "Error log"], ["settings", "Settings"]];
   $("nav").innerHTML = items.map(([k, n]) => `<a href="#${k}" class="${cur === k ? "on" : ""}">${n}</a>`).join("");
 }
 
@@ -186,12 +243,13 @@ function mapRow(nid) {
        ${locked ? `<div class="muted" style="color:var(--warn)">Locked: pass ${esc(NODE[g].name)} first</div>` : ""}
        <div class="row" style="margin-top:6px"><button class="pri sm" data-node="${nid}" ${locked ? "disabled" : ""}>${s.tried ? "Continue" : "Start"} (${s.n})</button><button class="sm" data-pp="${nid}">Log past-paper Q</button></div>`
     : `<div class="row between">${tagOf(s.st)}</div><div class="muted" style="margin-top:6px">Questions for this topic are coming in a later batch.</div><button class="sm" data-pp="${nid}" style="margin-top:6px">Log past-paper Q</button>`;
-  return `<div class="map ${locked ? "locked" : ""}" id="n-${nid}"><div class="sheet">${sheet}</div><div>${quest}</div></div>`;
+  const ibl = n.ib.length ? `<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)"><span class="muted">Real IB exam questions: ${n.ib.filter(q => ST.q[q.id]).length}/${n.ib.length} done</span><button class="sm" data-ibnode="${nid}">Practise real IB (${n.ib.length})</button></div>` : "";
+  return `<div class="map ${locked ? "locked" : ""}" id="n-${nid}"><div class="sheet">${sheet}</div><div>${quest}${ibl}</div></div>`;
 }
 function vSubject(sid) {
   const s = SUB[sid], f = filt[sid] || "all", units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
-  const show = nid => { const n = NODE[nid], st = nodeStat(nid).st; return f === "all" || (f === "core" && n.core) || (f === "todo" && n.qs.length && !["pd", "m"].includes(st)) || (f === "q" && n.qs.length); };
-  const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(sid === "math" ? [["core", "Core only"]] : []);
+  const show = nid => { const n = NODE[nid], st = nodeStat(nid).st; return f === "all" || (f === "ib" && n.ib.length) || (f === "core" && n.core) || (f === "todo" && n.qs.length && !["pd", "m"].includes(st)) || (f === "q" && n.qs.length); };
+  const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(sid === "math" ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
   return `<div class="card" style="border-left:6px solid var(--${s.color})"><h1>${esc(s.name)}</h1><p class="muted" style="margin:8px 0 0">Left: your study sheet (videos, watched). Right: IB Quest (questions, status). Pass = every question tried and at least 75% of the marks. Mastered = 90% or more and still right on a spaced review.</p>
    <p style="margin:10px 0 0;font-size:15px">More practice: ${s.links.map(l => `<a href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(" · ")}</p></div>
    <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div>
@@ -289,12 +347,12 @@ function curScore() { const q = QS[P.ids[P.i]]; return q.pts ? q.pts.reduce((a, 
 function vPlay() {
   if (P.i >= P.ids.length) return vDone();
   const q = QS[P.ids[P.i]], n = NODE[q.n], o = ST.q[q.id], sc = curScore();
-  const ms = q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
+  const ms = q.ib ? `${q.ib.mp ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
     : `<div>${q.a}</div><div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span>${Array.from({ length: q.m + 1 }, (_, k) => `<button class="sm ${P.step === k ? "pri" : ""}" data-step="${k}">${k}</button>`).join("")}</div>`;
   return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="timer" id="tm"></div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
   <div class="chips" style="margin-bottom:12px"><span class="chip" style="color:var(--${SUB[q.s].color});border-color:var(--${SUB[q.s].color})">${esc(SUB[q.s].name)}</span><span class="chip">${esc(q.p)}</span><span class="chip">${q.m} mark${q.m > 1 ? "s" : ""}</span><span class="chip">${pips(q.d)}</span><span class="chip">~${Math.max(1, Math.round(q.m * MPM[q.s]))} min</span>${o ? `<span class="chip">Last: ${o.sc}/${o.mx}</span>` : ""}</div>
-  <div class="card qbody">${q.q}</div>
+  ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q} · ${q.m} marks · ${esc(q.ib.title)}. The pages may also show the end of the previous question or the start of the next one.</div><div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
   ${!P.shown ? `<p class="muted">Answer on paper first, like in the exam. Then mark yourself honestly.</p><div class="row"><button class="pri" data-act="show">Show markscheme</button><button data-act="skip">Skip</button><button data-act="quit">End run</button></div>`
   : `<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
     ${sc < q.m ? `<p style="margin:14px 0 0;font-weight:600">Why did you lose ${q.m - sc === 1 ? "that mark" : "those marks"}?</p><div class="causes">${CAUSES.map(c => `<button data-cause="${esc(c)}" class="${P.cause === c ? "on" : ""}">${c}</button>`).join("")}</div><textarea id="note" placeholder="Optional: the rule you missed, in one line"></textarea>` : ""}
@@ -334,22 +392,28 @@ function logPastPaper(nid) {
 /* ---------------- render ---------------- */
 function render() {
   hud(); const v = $("view"), r = route;
-  v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "settings" ? vSettings() : vHome();
+  v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "papers" ? vPapers() : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "settings" ? vSettings() : vHome();
   clearInterval(tick);
+  if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const q = QS[P.ids[P.i]]; showPages("pdfq", q.ib.paper, "q", q.ib.qp); if (P.shown && q.ib.mp) showPages("pdfm", q.ib.paper, "ms", q.ib.mp); }
   if (P && P.i < P.ids.length) {
     const q = QS[P.ids[P.i]], lim = P.mode === "mock" ? P.limit : q.m * MPM[q.s] * 60e3;
     const upd = () => { const el = $("tm"); if (!el) { clearInterval(tick); return; } const s = Date.now() - (P.mode === "mock" ? P.t0 : P.qs), left = P.mode === "mock" ? lim - s : s, a = Math.abs(left);
       el.textContent = (P.mode === "mock" && left < 0 ? "+" : "") + `${Math.floor(a / 60e3)}:${String(Math.floor(a / 1e3) % 60).padStart(2, "0")}`; el.classList.toggle("over", P.mode === "mock" ? left < 0 : s > lim); };
     upd(); tick = setInterval(upd, 1000);
   }
+  const vk = r + "|" + (P ? P.label + ":" + P.i : ""); if (vk !== lastView) { lastView = vk; window.scrollTo({ top: 0 }); }
 }
+let lastView = "";
 function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; else { route = h; render(); } }
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-logf]");
+  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-logf]");
   if (!el) return; const d = el.dataset;
   if (d.node) { e.preventDefault(); return nodeRun(d.node); }
+  if (d.ibnode) return ibRun(d.ibnode);
+  if (d.ibq) return startRun([d.ibq], "Real IB question", "topic");
+  if (d.fullpaper) { const p = PAPER[d.fullpaper]; return startRun(p.qs.map(x => `ib:${p.id}:${x.n}`), p.label + " (full paper)", "mock", p.mins * 60e3); }
   if (d.pp) return logPastPaper(d.pp);
   if (d.filt) { const [s, k] = d.filt.split(":"); filt[s] = k; return render(); }
   if (d.logf) { filt.__log = d.logf; return render(); }
@@ -366,7 +430,7 @@ document.addEventListener("click", e => {
   if (d.tdel) return modal("Delete this test?", "Your progress on the topics stays. Only the test is removed.", "Delete", () => { L.tests = L.tests.filter(x => x.id !== d.tdel); L.testsDirty = true; store(); queuePush(); go("tests"); });
   const a = d.act; if (!a) return;
   if (a === "reviews") return startRun(due(), "Reviews", "review");
-  if (a === "show") { P.shown = true; return render(); }
+  if (a === "show") { P.shown = true; render(); const m = document.querySelector(".ms"); if (m) m.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
   if (a === "allpts") { QS[P.ids[P.i]].pts.forEach((_, i) => P.ticks.add(i)); return render(); }
   if (a === "nopts") { P.ticks.clear(); return render(); }
   if (a === "skip") { P.ids.splice(P.i, 1); resetQ(); if (!P.res.length && P.i >= P.ids.length) P = null; return render(); }
@@ -387,6 +451,8 @@ document.addEventListener("change", e => {
   if (t.dataset.tsel) { const sel = new Set(filt.__tsel); t.checked ? sel.add(t.dataset.tsel) : sel.delete(t.dataset.tsel); filt.__tsel = [...sel]; $("tcount").textContent = sel.size + " selected"; return; }
   if (t.dataset.tdate) { const x = L.tests.find(y => y.id === t.dataset.tdate); if (x) { x.date = t.value; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
   if (t.id === "tsub") { keepTestFields(); filt.__tsub = t.value; filt.__tsel = []; return render(); }
+  if (t.id === "pdfin" && t.files.length) { $("pdfres").textContent = "Reading PDFs…"; importFiles([...t.files]).then(r => { render(); $("pdfres").textContent = r.join("\n"); }); return; }
+  if (t.id === "ibstep") { const q = QS[P.ids[P.i]]; P.step = Math.max(0, Math.min(q.m, Math.round(+t.value || 0))); const n = $("note") ? $("note").value : ""; render(); if ($("note")) $("note").value = n; return; }
   if (t.id === "sgoal") { L.set.goal = +t.value; store(); return; }
   if (t.id === "shard") { L.set.hard = t.value === "1"; store(); return; }
   if (t.id === "simport" && t.files[0]) { t.files[0].text().then(s => { const x = JSON.parse(s); if (x.v !== 2) throw 0; L = Object.assign(blank(), x); store(); derive(); toast("Backup restored"); render(); }).catch(() => toast("That file isn't an IB Quest backup")); }
@@ -399,8 +465,10 @@ const _render = render; render = function () { _render(); restoreTestFields(); }
 async function boot() {
   try { B = await (await fetch("bank.json", { cache: "no-cache" })).json(); }
   catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
-  for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [] }); ORDER[s.id].push(n.id); } }
+  for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [], ib: [] }); ORDER[s.id].push(n.id); } }
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
+  for (const p of B.papers || []) { PAPER[p.id] = p; for (const x of p.qs) { const q = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: "math", p: p.id.includes("P3") ? "P3" : "P2", m: x.m, d: 3, ib: { paper: p.id, q: x.n, qp: x.qp, mp: x.mp, title: x.title, label: p.label } }; QS[q.id] = q; x.nodes.forEach(n => NODE[n].ib.push(q)); } }
+  try { (await IDB.keys()).forEach(k => HAVE.add(k)); } catch (e) {}
   L = load();
   if (!L.tests.length && !L.seeded) { L.tests = B.presets.map(p => ({ id: p.id, name: p.name, s: p.subject, date: "", nodes: p.nodes.slice(), upd: Date.now() })); L.seeded = true; L.testsDirty = true; store(); }
   derive(); route = location.hash.slice(1) || "home"; render(); setSync(L.set.url ? "busy" : "off"); pull();
