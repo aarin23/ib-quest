@@ -346,12 +346,31 @@ function exPool(nid) {
   return out;
 }
 function exMins(q) { return q.ib && q.p === "P3" ? 75 / 55 : q.ib ? 120 / 110 : MPM[q.s]; }
-function exBuild() {
-  const chosen = new Set(), picks = [], ord = ORDER[EX.sub], sel = ord.filter(n => EX.sel.includes(n));
-  for (const nid of sel) {
-    const pool = exPool(nid).filter(q => !chosen.has(q.id)).map(q => ({ q, r: (EX.fresh && ST.q[q.id] ? 1 : 0) + Math.random() }));
-    pool.sort((a, b) => a.r - b.r);
-    pool.slice(0, EX.per).forEach(({ q }) => { chosen.add(q.id); picks.push({ id: q.id, n: nid }); });
+function lexLess(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; }
+function exBuild(avoid) {
+  // Rotation: least-seen questions first, so repeats only happen once a topic's pool is used up.
+  // "Seen" counts every attempt and every exam a question appeared in; ties go to the one seen longest ago, then random.
+  const seen = {}, last = {}, bump = (id, ts) => { seen[id] = (seen[id] || 0) + 1; last[id] = Math.max(last[id] || 0, ts); };
+  for (const a of L.attempts) if (QS[a.q]) bump(a.q, a.ts);
+  for (const e of L.exams || []) for (const id of e.ids) bump(id, e.ts);
+  (avoid || []).forEach((id, i) => bump(id, Date.now() + i));        // "New questions" steers away from the draft just shown
+  const par = q => q.ib ? q.ib.paper + ":" + q.ib.q : q.id, pseen = {};
+  for (const id in seen) if (QS[id]) pseen[par(QS[id])] = (pseen[par(QS[id])] || 0) + seen[id];
+  const chosen = new Set(), usedPar = new Set(), picks = [], ord = ORDER[EX.sub], sel = ord.filter(n => EX.sel.includes(n));
+  // topics with the fewest unseen questions pick first, so shared questions aren't used up by bigger topics
+  const unseen = n => exPool(n).filter(q => !seen[q.id]).length;
+  for (const nid of sel.slice().sort((a, b) => unseen(a) - unseen(b))) {
+    const pool = exPool(nid).filter(q => !chosen.has(q.id));
+    for (let k = 0; k < EX.per; k++) {
+      let best = null, bk = null;
+      for (const q of pool) {
+        if (chosen.has(q.id)) continue;
+        const key = EX.fresh ? [seen[q.id] || 0, usedPar.has(par(q)) ? 1 : 0, pseen[par(q)] || 0, last[q.id] || 0, Math.random()] : [usedPar.has(par(q)) ? 1 : 0, Math.random()];
+        if (!bk || lexLess(key, bk)) { best = q; bk = key; }
+      }
+      if (!best) break;
+      chosen.add(best.id); usedPar.add(par(best)); picks.push({ id: best.id, n: nid });
+    }
   }
   const key = x => { const q = QS[x.id], ti = ord.indexOf(x.n); return q.ib && !q.ib.L ? [0, ti, "", 0, ""] : q.ib ? [1, 0, q.ib.paper, q.ib.q, q.ib.L] : [2, ti, "", 0, ""]; };
   picks.sort((a, b) => { const A = key(a), Bk = key(b); for (let i = 0; i < 5; i++) if (A[i] !== Bk[i]) return A[i] < Bk[i] ? -1 : 1; return 0; });
@@ -380,7 +399,7 @@ function vExam() {
     <label>Questions from<select id="exsrc">${sid === "math" ? `<option value="ib" ${EX.src === "ib" ? "selected" : ""}>Real IB past papers</option><option value="mix" ${EX.src === "mix" ? "selected" : ""}>Real IB + my practice questions</option>` : ""}<option value="practice" ${EX.src === "practice" || sid !== "math" ? "selected" : ""}>Practice questions only</option></select></label>
     <label>Question style<select id="exstyle" ${EX.src === "practice" || sid !== "math" ? "disabled" : ""}><option value="any" ${EX.style === "any" ? "selected" : ""}>Any</option><option value="p1" ${EX.style === "p1" ? "selected" : ""}>Paper 1 style (short, whole questions)</option><option value="p23" ${EX.style === "p23" ? "selected" : ""}>Paper 2/3 style (parts of long questions)</option></select></label>
     <label>Time (minutes)<input id="exmins" type="number" min="5" value="${esc(EX.mins)}" placeholder="auto, like the real exam"></label></div>
-   <label class="chk" style="margin-top:10px"><input type="checkbox" id="exfresh" ${EX.fresh ? "checked" : ""}> Prefer questions I haven't done yet</label>
+   <label class="chk" style="margin-top:10px"><input type="checkbox" id="exfresh" ${EX.fresh ? "checked" : ""}> Rotate questions: least-seen first, so repeats only come once a topic runs out</label>
    ${sid === "math" && EX.src !== "practice" ? `<p class="muted" style="margin-top:6px">${loaded ? `Uses the ${loaded} past papers loaded in this browser.` : `No past papers are loaded in this browser yet. Load them in <a href="#papers">Past papers</a> first.`}</p>` : ""}
    <div class="row" style="margin-top:14px">${tests.map(t => `<button class="sm" data-exq="t:${t.id}">Topics from “${esc(t.name)}”</button>`).join("")}${sid === "math" ? `<button class="sm" data-exq="core">All Core</button>` : ""}<button class="sm" data-exq="all">Select all</button><button class="sm" data-exq="none">Clear</button><span class="muted" id="excount">${sel.size} selected</span></div>
    <div class="pick">${units.map(u => `<div class="u"><b>${esc(u)}</b><button class="sm" data-exunit="${esc(u)}">Toggle unit</button></div>${ORDER[sid].filter(n => NODE[n].unit === u).map(n => { const k = exPool(n).length; return `<label class="chk"><input type="checkbox" data-exsel="${n}" ${sel.has(n) ? "checked" : ""}> ${esc(NODE[n].name)} <span class="muted">(${k})</span></label>`; }).join("")}`).join("")}</div>
@@ -562,8 +581,8 @@ document.addEventListener("click", e => {
   if (d.exretake) { const e = (L.exams || []).find(x => x.id === d.exretake); if (e) exStart(e.ids.filter(id => QS[id]), e.name, e.mins, e.topics); return; }
   if (d.exact) {
     const x = d.exact;
-    if (x === "make") { exKeep(); if (!EX.sel.length) return toast("Pick at least one topic"); exBuild(); if (!EX.draft.ids.length) { EX.draft = null; return toast(EX.src === "ib" ? "No real IB questions for these topics in the papers loaded here" : "No questions for these topics yet"); } return render(); }
-    if (x === "shuffle") { exBuild(); return render(); }
+    if (x === "make") { exKeep(); EX.shown = []; if (!EX.sel.length) return toast("Pick at least one topic"); exBuild(); if (!EX.draft.ids.length) { EX.draft = null; return toast(EX.src === "ib" ? "No real IB questions for these topics in the papers loaded here" : "No questions for these topics yet"); } return render(); }
+    if (x === "shuffle") { EX.shown = (EX.shown || []).concat(EX.draft ? EX.draft.ids : []); exBuild(EX.shown); return render(); }
     if (x === "back") { EX.draft = null; return render(); }
     if (x === "start") { const dr = EX.draft; EX.draft = null; return exStart(dr.ids, EX.name || "My exam", dr.mins, dr.topics); }
     if (x === "nextq") { P.i++; resetQ(); return render(); }
