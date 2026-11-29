@@ -214,7 +214,11 @@ async function importFiles(files) {
   const lib = await loadPdfjs(), out = [];
   for (const f of files) {
     try {
-      const doc = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; let txt = "";
+      const buf = await f.arrayBuffer(), hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(b => b.toString(16).padStart(2, "0")).join("");
+      const dup = (B.dupes || []).find(d => d.h === hash); if (dup) { out.push(`${f.name}: skipped. This is ${dup.msg}`); continue; }
+      const byHash = B.papers.find(x => x.qhash === hash);
+      if (byHash) { const key = byHash.id + ":q"; await IDB.put(key, f); HAVE.add(key); DOCS.delete(key); [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k)); out.push(`${byHash.label}: question paper ✓`); continue; }
+      const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise; let txt = "";
       for (let p = 1; p <= Math.min(3, doc.numPages); p++) { const tc = await (await doc.getPage(p)).getTextContent(); txt += " " + tc.items.map(i => i.str).join(" "); }
       const norm = txt.replace(/[\s\u2013\u2014-]/g, ""), pap = B.papers.find(x => norm.includes(x.code) || (x.alt && norm.includes(x.alt))), ms = /markscheme/i.test(txt);
       if (!pap) { out.push(`${f.name}: not recognised`); continue; }
@@ -227,13 +231,13 @@ async function importFiles(files) {
 }
 function ibRun(nid) { const SQm = SQ(), qs = NODE[nid].ib.slice().sort((a, b) => (SQm[a.id] ? 1 : 0) - (SQm[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
 function vPapers() {
-  const all = Object.values(QS).filter(q => q.ib && q.ib.L), done = all.filter(q => ST.q[q.id]).length;
+  const all = Object.values(QS).filter(q => q.ib && (q.ib.L || !PAPER[q.ib.paper].qs.find(x => x.n === q.ib.q).parts.length)), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
   <label class="btn pri" style="margin-top:8px">Load PDFs (question papers and markschemes)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
-  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB question parts done. Every part is also listed under its own topics on the Math AI HL page, cropped to just that part.</p></div>
+  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Paper 1 questions are practised whole; Paper 2 and 3 questions are split into parts. Each one is also listed under its topics on the Math AI HL page.</p></div>
   ${B.papers.map(p => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
    return `<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
-   <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row" style="margin-top:4px;gap:4px">${q.parts.map(pt => { const pid = id + pt.L, po = ST.q[pid]; return `<button class="sm ${po ? (po.sc === po.mx ? "t-pd" : "t-w") : ""}" title="${pt.m} marks: ${esc(pt.nodes.map(n => NODE[n].name).join(", "))}" data-ibq="${pid}">(${pt.L})</button>`; }).join("")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">Whole question</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
+   <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row" style="margin-top:4px;gap:4px">${q.parts.map(pt => { const pid = id + pt.L, po = ST.q[pid]; return `<button class="sm ${po ? (po.sc === po.mx ? "t-pd" : "t-w") : ""}" title="${pt.m} marks: ${esc(pt.nodes.map(n => NODE[n].name).join(", "))}" data-ibq="${pid}">(${pt.L})</button>`; }).join("")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">${q.parts.length ? "Whole question" : "Practise"}</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
 }
 
 /* ---------------- HUD ---------------- */
@@ -524,6 +528,7 @@ async function boot() {
     PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : "P2";
     for (const x of p.qs) {
       QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: "math", p: pp, m: x.m, d: 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
+      if (!x.parts.length) x.nodes.forEach(n => NODE[n] && NODE[n].ib.push(QS[`ib:${p.id}:${x.n}`]));
       let prev = [];
       for (const pt of x.parts) {
         const id = `ib:${p.id}:${x.n}${pt.L}`;
