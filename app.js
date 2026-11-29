@@ -340,7 +340,7 @@ const CW = { "Concept gap": 1.2, "Set-up / which formula": 1, "Command term / wo
 function sessAdd(a) {
   L.sessions = L.sessions || []; let S = L.sessions.find(x => x.id === P.sid);
   if (!S) { S = { id: P.sid, ts: P.t0, name: P.label, type: P.mode, s: a.s, att: [], sc: 0, mx: 0, time: 0, mins: P.limit ? Math.round(P.limit / 60e3) : 0 }; if (P.exam) { S.ids = P.ids.slice(); S.topics = P.exam.topics; S.planned = P.ids.reduce((x, id) => x + QS[id].m, 0); } L.sessions.push(S); }
-  S.att.push(a.id); S.sc += a.sc; S.mx += a.mx; S.time = P.tsit || (Date.now() - P.t0) / 60e3;
+  S.att.push(a.id); S.sc += a.sc; S.mx += a.mx; S.time = P.tsit || runElapsed() / 60e3;
 }
 function qLabel(q) { return q.ib ? `${q.ib.label} · Q${q.ib.q}${q.ib.L ? "(" + q.ib.L + ")" : ""}` : "Practice question"; }
 // Mistakes worth retesting: lost marks before and not yet proven fixed. Ready = spacing gap has passed.
@@ -482,7 +482,7 @@ function exStart(ids, name, mins, topics) {
   Object.assign(P, { phase: "sit", exam: { name, mins, topics }, scores: [] });
   P.shown = false; render();
 }
-function exFinishSit() { P.tsit = (Date.now() - P.t0) / 60e3; P.phase = "mark"; P.i = 0; resetQ(); P.shown = true; render(); }
+function exFinishSit() { P.tsit = runElapsed() / 60e3; P.phase = "mark"; P.i = 0; resetQ(); P.shown = true; render(); }
 function vExamDone() {
   const e = P.exam, mx = P.ids.slice(0, P.scores.length).reduce((a, id) => a + QS[id].m, 0), sc = P.scores.reduce((a, b) => a + b, 0), pct = mx ? sc / mx : 0;
   const per = {}; P.ids.forEach((id, i) => { if (i >= P.scores.length) return; const q = QS[id], n = (q.nodes || [q.n]).find(x => e.topics.includes(x)) || q.n; per[n] = per[n] || [0, 0]; per[n][0] += P.scores[i]; per[n][1] += q.m; });
@@ -539,6 +539,8 @@ function startRun(ids, label, mode, limit) {
   ids = ids.filter(id => QS[id]); if (!ids.length) { toast("Nothing to practise here"); return; }
   P = { ids, i: 0, label, mode: mode || "topic", limit: limit || 0, t0: Date.now(), res: [], sid: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) }; resetQ(); render();
 }
+function runElapsed() { return Date.now() - P.t0 - (P.pz || 0) - (P.pAt ? Date.now() - P.pAt : 0); }
+function canPause() { return P && (P.mode === "mock" || (P.mode === "exam" && P.phase === "sit")); }
 function resetQ() { Object.assign(P, { shown: false, ticks: new Set(), step: 0, cause: null, qi: P.i, qs: Date.now() }); }
 function nodeRun(nid) {
   const g = gate(nid); if (g && L.set.hard) { toast("Pass " + NODE[g].name + " first"); return; }
@@ -556,12 +558,16 @@ function mockRun(t) {
 }
 function curScore() { const q = QS[P.ids[P.i]]; return q.pts ? q.pts.reduce((a, p, i) => a + (P.ticks.has(i) ? p.v : 0), 0) : P.step; }
 function vPlay() {
+  if (P.pAt) { const left = P.limit - runElapsed(), a = Math.abs(left);
+    return `<div class="play card" style="text-align:center"><div class="muted">${esc(P.label)} · question ${P.i + 1} of ${P.ids.length}</div><h1 style="margin-top:8px">Paused</h1>
+    <p class="num" style="font-size:44px;margin:12px 0">${left < 0 ? "+" : ""}${Math.floor(a / 60e3)}:${String(Math.floor(a / 1e3) % 60).padStart(2, "0")}</p><p class="muted">${left < 0 ? "over time" : "left"}. The clock is stopped and the questions are hidden until you resume.</p>
+    <div class="row" style="justify-content:center;margin-top:12px"><button class="pri" data-act="resume">Resume</button></div></div>`; }
   if (P.mode === "exam" && P.phase === "mark" && P.i >= P.ids.length) return vExamDone();
   if (P.i >= P.ids.length) return vDone();
   const q = QS[P.ids[P.i]], n = NODE[q.n], o = ST.q[q.id], sc = curScore();
   const ms = q.ib ? `${q.ib.mc ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
     : `<div>${q.a}</div><div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span>${Array.from({ length: q.m + 1 }, (_, k) => `<button class="sm ${P.step === k ? "pri" : ""}" data-step="${k}">${k}</button>`).join("")}</div>`;
-  return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)}${P.mode === "exam" ? (P.phase === "sit" ? " · sitting" : " · marking") : ""} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="timer" id="tm"></div></div>
+  return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)}${P.mode === "exam" ? (P.phase === "sit" ? " · sitting" : " · marking") : ""} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="row"><div class="timer" id="tm"></div>${canPause() ? `<button class="sm" data-act="pause">Pause</button>` : ""}</div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
   <div class="chips" style="margin-bottom:12px"><span class="chip" style="color:var(--${SUB[q.s].color});border-color:var(--${SUB[q.s].color})">${esc(SUB[q.s].name)}</span><span class="chip">${esc(q.p)}</span><span class="chip">${q.m} mark${q.m > 1 ? "s" : ""}</span><span class="chip">${pips(q.d)}</span><span class="chip">~${Math.max(1, Math.round(q.m * MPM[q.s]))} min</span>${o ? `<span class="chip">Last: ${o.sc}/${o.mx}</span>` : ""}</div>
   ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
@@ -572,7 +578,7 @@ function vPlay() {
     <div class="row" style="margin-top:14px"><button class="pri" data-act="save">${sc < q.m && !P.cause ? "Pick a cause to save" : "Save & next"}</button></div>`}</div>`;
 }
 function vDone() {
-  const f = P.res.filter(r => r === "f").length, el = (Date.now() - P.t0) / 60e3;
+  const f = P.res.filter(r => r === "f").length, el = runElapsed() / 60e3;
   return `<div class="play card" style="text-align:center"><h1>${P.mode === "mock" ? "Mock finished" : "Run complete"}</h1><p class="num" style="font-size:52px;margin:14px 0;color:var(--pen)">${f}/${P.res.length}</p>
   <p class="muted">full marks · ${el.toFixed(1)} min${P.limit ? ` (time limit ${(P.limit / 60e3).toFixed(0)} min)` : ""}</p><div class="dots" style="justify-content:center;margin:12px 0">${P.res.map(r => `<i class="${r}"></i>`).join("")}</div>
   <div class="row" style="justify-content:center"><button class="pri" data-act="close">Done</button>${ST.errors.length ? `<a class="btn" href="#log" data-act="close">Error log</a>` : ""}</div></div>`;
@@ -611,7 +617,8 @@ function render() {
   if (P && P.i < P.ids.length) {
     const q = QS[P.ids[P.i]], cd = P.mode === "mock" || (P.mode === "exam" && P.phase === "sit"), lim = cd ? P.limit : q.m * MPM[q.s] * 60e3;
     const upd = () => { const el = $("tm"); if (!el) { clearInterval(tick); return; } if (P.mode === "exam" && P.phase === "mark") { el.textContent = ""; return; }
-      const s = Date.now() - (cd ? P.t0 : P.qs), left = cd ? lim - s : s, a = Math.abs(left);
+      if (P.pAt) return;
+      const s = cd ? runElapsed() : Date.now() - P.qs, left = cd ? lim - s : s, a = Math.abs(left);
       el.textContent = (cd && left < 0 ? "+" : "") + `${Math.floor(a / 60e3)}:${String(Math.floor(a / 1e3) % 60).padStart(2, "0")}`; el.classList.toggle("over", cd ? left < 0 : s > lim); };
     upd(); tick = setInterval(upd, 1000);
   }
@@ -669,6 +676,8 @@ document.addEventListener("click", e => {
   const a = d.act; if (!a) return;
   if (a === "reviews") return startRun(due(), "Reviews", "review");
   if (a === "prev") { const id = P.ids[P.i]; P.prev = P.prev === id ? null : id; render(); return; }
+  if (a === "pause") { if (canPause() && !P.pAt) { P.pAt = Date.now(); render(); } return; }
+  if (a === "resume") { if (P.pAt) { P.pz = (P.pz || 0) + Date.now() - P.pAt; P.pAt = 0; render(); } return; }
   if (a === "show") { P.shown = true; render(); const m = document.querySelector(".ms"); if (m) m.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
   if (a === "allpts") { QS[P.ids[P.i]].pts.forEach((_, i) => P.ticks.add(i)); return render(); }
   if (a === "nopts") { P.ticks.clear(); return render(); }
