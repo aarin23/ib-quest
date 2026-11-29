@@ -539,6 +539,17 @@ function startRun(ids, label, mode, limit) {
   ids = ids.filter(id => QS[id]); if (!ids.length) { toast("Nothing to practise here"); return; }
   P = { ids, i: 0, label, mode: mode || "topic", limit: limit || 0, t0: Date.now(), res: [], sid: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) }; resetQ(); render();
 }
+/* full screen: the whole practice view, so timer, buttons and markscheme keep working inside it */
+function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement) || $("view").classList.contains("focus"); }
+function toggleFull() {
+  const v = $("view");
+  if (document.fullscreenElement || document.webkitFullscreenElement) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  if (v.classList.contains("focus")) { v.classList.remove("focus"); render(); return; }
+  const req = v.requestFullscreen || v.webkitRequestFullscreen;
+  if (req) { const r = req.call(v); if (r && r.catch) r.catch(() => { v.classList.add("focus"); render(); }); }
+  else { v.classList.add("focus"); render(); }   // iPhone: no fullscreen API, so cover the screen instead
+}
+document.addEventListener("fullscreenchange", () => render()); document.addEventListener("webkitfullscreenchange", () => render());
 function runElapsed() { return Date.now() - P.t0 - (P.pz || 0) - (P.pAt ? Date.now() - P.pAt : 0); }
 function canPause() { return P && (P.mode === "mock" || (P.mode === "exam" && P.phase === "sit")); }
 function resetQ() { Object.assign(P, { shown: false, ticks: new Set(), step: 0, cause: null, qi: P.i, qs: Date.now() }); }
@@ -570,7 +581,7 @@ function vPlay() {
   return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)}${P.mode === "exam" ? (P.phase === "sit" ? " · sitting" : " · marking") : ""} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="row"><div class="timer" id="tm"></div>${canPause() ? `<button class="sm" data-act="pause">Pause</button>` : ""}</div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
   <div class="chips" style="margin-bottom:12px"><span class="chip" style="color:var(--${SUB[q.s].color});border-color:var(--${SUB[q.s].color})">${esc(SUB[q.s].name)}</span><span class="chip">${esc(q.p)}</span><span class="chip">${q.m} mark${q.m > 1 ? "s" : ""}</span><span class="chip">${pips(q.d)}</span><span class="chip">~${Math.max(1, Math.round(q.m * MPM[q.s]))} min</span>${o ? `<span class="chip">Last: ${o.sc}/${o.mx}</span>` : ""}</div>
-  ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
+  ${q.ib ? `<div class="card qbody"><div class="row between" style="margin-bottom:8px"><div class="muted">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div><button class="sm" data-act="fs">${isFull() ? "Exit full screen" : "⛶ Full screen"}</button></div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
   ${P.mode === "exam" && P.phase === "sit" ? `<p class="muted">Exam conditions: answer on paper, no markscheme yet. Move freely between questions.</p><div class="row"><button data-exact="prevq" ${P.i ? "" : "disabled"}>← Previous</button>${P.i < P.ids.length - 1 ? `<button class="pri" data-exact="nextq">Next →</button>` : ""}<button ${P.i === P.ids.length - 1 ? `class="pri"` : ""} data-exact="finish">Finish &amp; mark</button><button data-exact="quitexam">Quit exam</button></div>`
   : !P.shown ? `<p class="muted">Answer on paper first, like in the exam. Then mark yourself honestly.</p><div class="row"><button class="pri" data-act="show">Show markscheme</button><button data-act="skip">Skip</button><button data-act="quit">End run</button></div>`
   : `${(() => { const w = L.attempts.filter(a => a.q === q.id && a.sc < a.mx).pop(); return w ? `<div class="warn" style="margin-bottom:10px">Last time: ${w.sc}/${w.mx}, ${esc(w.c || "no cause")}${w.note ? ": " + esc(w.note) : ""}${w.miss ? `. Missing: ${esc(w.miss)}` : ""}</div>` : ""; })()}<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
@@ -676,6 +687,7 @@ document.addEventListener("click", e => {
   const a = d.act; if (!a) return;
   if (a === "reviews") return startRun(due(), "Reviews", "review");
   if (a === "prev") { const id = P.ids[P.i]; P.prev = P.prev === id ? null : id; render(); return; }
+  if (a === "fs") return toggleFull();
   if (a === "pause") { if (canPause() && !P.pAt) { P.pAt = Date.now(); render(); } return; }
   if (a === "resume") { if (P.pAt) { P.pz = (P.pz || 0) + Date.now() - P.pAt; P.pAt = 0; render(); } return; }
   if (a === "show") { P.shown = true; render(); const m = document.querySelector(".ms"); if (m) m.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
@@ -684,7 +696,7 @@ document.addEventListener("click", e => {
   if (a === "skip") { P.ids.splice(P.i, 1); resetQ(); if (!P.res.length && P.i >= P.ids.length) P = null; return render(); }
   if (a === "quit") { if (!P.res.length) P = null; else P.ids = P.ids.slice(0, P.i); return render(); }
   if (a === "save") return saveAnswer();
-  if (a === "close") { P = null; return render(); }
+  if (a === "close") { P = null; if (isFull()) toggleFull(); return render(); }
   if (a === "connect") { L.set.url = $("surl").value.trim(); L.set.key = $("skey").value.trim(); store();
     api("ping", {}, true).then(j => { toast("Connected to " + j.sheet); pull(); }).catch(err => { setSync("err"); toast("Couldn't connect: " + err.message); render(); }); return; }
   if (a === "sync") { queuePush(); return pull(); }
