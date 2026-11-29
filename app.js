@@ -16,7 +16,7 @@ let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set();
 let L, ST, LIVE = null, P = null, route = "home", filt = {}, syncState = "off", tick = null;
 
 /* ---------------- storage ---------------- */
-const blank = () => ({ v: 2, attempts: [], pending: [], watched: {}, tests: [], testsDirty: false, set: { url: "", key: "", goal: 10, hard: false } });
+const blank = () => ({ v: 2, attempts: [], pending: [], watched: {}, tests: [], sessions: [], testsDirty: false, set: { url: "", key: "", goal: 10, hard: false } });
 function load() { try { const x = JSON.parse(localStorage.getItem("ibquest2") || "null"); if (x && x.v === 2) return Object.assign(blank(), x); } catch (e) {} return blank(); }
 function store() { try { localStorage.setItem("ibquest2", JSON.stringify(L)); } catch (e) {} }
 
@@ -246,7 +246,7 @@ function hud() {
   $("lvn").textContent = l; $("lvt").textContent = titleOf(l); $("xpb").style.width = ((ST.xp - lo) / (hi - lo) * 100) + "%";
   $("xpt").textContent = `${ST.xp} / ${hi} XP`; const s = streak(); $("stk").textContent = s + (s === 1 ? " day" : " days");
   const d = due().length, cur = P ? "" : route.split("-")[0] === "t" || route.split("-")[0] === "te" ? "tests" : route;
-  const items = [["home", "Home"], ...B.subjects.map(s => ["s-" + s.id, s.name]), ["tests", "Tests"], ["exam", "Build exam"], ["papers", "Past papers"], ["reviews", "Reviews" + (d ? `<span class="badge">${d}</span>` : "")], ["log", "Error log"], ["settings", "Settings"]];
+  const items = [["home", "Home"], ...B.subjects.map(s => ["s-" + s.id, s.name]), ["tests", "Tests"], ["exam", "Build exam"], ["papers", "Past papers"], ["reviews", "Reviews" + (d ? `<span class="badge">${d}</span>` : "")], ["history", "History"], ["settings", "Settings"]];
   $("nav").innerHTML = items.map(([k, n]) => `<a href="#${k}" class="${cur === k ? "on" : ""}">${n}</a>`).join("");
 }
 
@@ -267,6 +267,7 @@ function vHome() {
   const tests = L.tests.filter(t => daysLeft(t) === null || daysLeft(t) >= 0);
   return `<div class="grid two"><div class="card"><h1>Today</h1><div class="list" style="margin-top:12px">
    <div class="row between"><div><div class="k">Reviews due</div><div class="v">${d.length ? `${d.length} question${d.length > 1 ? "s" : ""} to redo` : "Nothing due"}</div></div>${d.length ? `<button class="pri" data-act="reviews">Clear reviews</button>` : ""}</div>
+   ${(() => { const r = retestList().filter(x => x.ready).length; return r ? `<div class="row between"><div><div class="k">Mistakes to retest</div><div class="v">${r} question${r > 1 ? "s" : ""} you lost marks on ${r > 1 ? "are" : "is"} ready</div></div><button data-hact="retest">Retest</button></div>` : ""; })()}
    <div class="row between"><div><div class="k">Up next${tests.length ? " for " + esc(tests[0].name) : ""}</div><div class="v">${nx ? esc(NODE[nx].name) : "Everything passed"}</div>${nx ? `<div class="muted">${esc(SUB[NODE[nx].s].name)} · ${esc(NODE[nx].unit)}</div>` : ""}</div>${nx ? `<button class="pri" data-node="${nx}">Practise</button>` : ""}</div>
    ${tests.map(t => { const r = readiness(t), dl = daysLeft(t); return `<div class="row between"><div style="flex:1"><div class="k">Test</div><div class="v">${esc(t.name)} · ${dl === null ? "set a date" : dl === 0 ? "today" : dl + " days left"}</div><div class="row" style="margin-top:6px"><div class="mbar"><i style="width:${r * 100}%;background:var(--good)"></i></div><span class="muted">${Math.round(r * 100)}% ready</span></div></div><a class="btn" href="#t-${t.id}">Open</a></div>`; }).join("")}
   </div></div>
@@ -333,8 +334,71 @@ function vTest0(t) {
   <div class="card" style="margin-top:16px"><div class="row between"><div>${t.since ? `<b>Fresh start: ${new Date(t.since).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</b><div class="muted">Ticks and scores on this page only count what you've done for this test since then. Your normal progress and your sheet aren't changed. "Before" shows how strong you already were.</div>` : `<b>This test still shows your old ticks</b><div class="muted">Start fresh to go over every topic again from zero for this test. Your normal progress and your sheet aren't changed.</div>`}</div><button ${t.since ? "" : `class="pri"`} data-tfresh="${t.id}">${t.since ? "Start over again" : "Start fresh"}</button></div></div>
   <div class="colhead"><span>Study sheet${t.since ? " (gone over for this test)" : ""}</span><span>IB Quest</span></div>${sorted.map(mapRow).join("")}`;
 }
+/* ---------------- session history: every test, run and logged paper ---------------- */
+const STYPE = { exam: "Exam I built", mock: "Mock / full paper", topic: "Topic practice", review: "Reviews", retry: "Retest", retest: "Retest mistakes", manual: "Logged by hand" };
+const CW = { "Concept gap": 1.2, "Set-up / which formula": 1, "Command term / wording": .8, "Diagram / labels": .7, "Calculator / GDC": .7, "Careless slip": .6, "Ran out of time": .4 };
+function sessAdd(a) {
+  L.sessions = L.sessions || []; let S = L.sessions.find(x => x.id === P.sid);
+  if (!S) { S = { id: P.sid, ts: P.t0, name: P.label, type: P.mode, s: a.s, att: [], sc: 0, mx: 0, time: 0, mins: P.limit ? Math.round(P.limit / 60e3) : 0 }; if (P.exam) { S.ids = P.ids.slice(); S.topics = P.exam.topics; S.planned = P.ids.reduce((x, id) => x + QS[id].m, 0); } L.sessions.push(S); }
+  S.att.push(a.id); S.sc += a.sc; S.mx += a.mx; S.time = P.tsit || (Date.now() - P.t0) / 60e3;
+}
+function qLabel(q) { return q.ib ? `${q.ib.label} · Q${q.ib.q}${q.ib.L ? "(" + q.ib.L + ")" : ""}` : "Practice question"; }
+// Mistakes worth retesting: lost marks before and not yet proven fixed. Ready = spacing gap has passed.
+function retestList(sub) {
+  const now = Date.now(), byQ = {};
+  for (const a of L.attempts) if (QS[a.q]) (byQ[a.q] = byQ[a.q] || []).push(a);
+  const out = [];
+  for (const [qid, as] of Object.entries(byQ)) {
+    const q = QS[qid], o = ST.q[qid]; if (sub && q.s !== sub) continue;
+    const wrong = as.filter(a => a.sc < a.mx); if (!wrong.length) continue;
+    const lastWrong = wrong[wrong.length - 1], fixes = as.filter(a => a.ts > lastWrong.ts && a.sc >= a.mx).length;
+    if (fixes >= 2) continue;                                    // got it right twice since: proven fixed
+    const ready = !o.due || o.due <= now, frac = o.sc / o.mx;
+    const pr = (1 - frac) * 3 + Math.min(wrong.length, 3) * .7 + (CW[lastWrong.c] || .6) + (fixes ? -1 : 0) + Math.min(2, ready && o.due ? (now - o.due) / 864e5 * .1 : 0);
+    out.push({ id: qid, q, pr, ready, due: o.due, last: lastWrong, wrong: wrong.length, fixes });
+  }
+  return out.sort((a, b) => (b.ready - a.ready) || b.pr - a.pr);
+}
+function retestRun(sub) { const r = retestList(sub).filter(x => x.ready).slice(0, 10); if (!r.length) return toast("No mistakes are due for a retest yet"); startRun(r.map(x => x.id), "Retest mistakes", "retest"); }
+function sparkPct(list) {
+  if (list.length < 2) return "";
+  const W = 640, H = 150, pad = 26, xs = i => pad + i * (W - 2 * pad) / (list.length - 1), ys = v => H - pad - v * (H - 2 * pad);
+  const pts = list.map((x, i) => `${xs(i).toFixed(1)},${ys(x.sc / x.mx).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Score per test over time">${[0, .5, .75, 1].map(v => `<line x1="${pad}" x2="${W - pad}" y1="${ys(v)}" y2="${ys(v)}" stroke="var(--line)"/><text x="2" y="${ys(v) + 4}" font-size="10" fill="var(--muted)">${v * 100}%</text>`).join("")}<polyline points="${pts}" fill="none" stroke="var(--pen)" stroke-width="2.5"/>${list.map((x, i) => `<circle cx="${xs(i)}" cy="${ys(x.sc / x.mx)}" r="4" fill="var(--pen)"><title>${esc(x.name)}: ${x.sc}/${x.mx}</title></circle>`).join("")}</svg>`;
+}
+function vHistory() {
+  const sf = filt.__hs || "tests", sub = filt.__hsub || "all", now = Date.now();
+  const all = (L.sessions || []).filter(x => x.mx > 0 && (sub === "all" || x.s === sub));
+  const tests = ["exam", "mock", "manual"], list = all.filter(x => sf === "all" || (sf === "tests" ? tests.includes(x.type) : !tests.includes(x.type))).sort((a, b) => b.ts - a.ts);
+  const graph = all.filter(x => tests.includes(x.type)).sort((a, b) => a.ts - b.ts).slice(-20);
+  const avg = a => a.length ? Math.round(a.reduce((t, x) => t + x.sc / x.mx, 0) / a.length * 100) : null, last5 = graph.slice(-5), prev5 = graph.slice(-10, -5);
+  const rt = retestList(sub === "all" ? null : sub), ready = rt.filter(x => x.ready), later = rt.filter(x => !x.ready);
+  const amap = Object.fromEntries(L.attempts.map(a => [a.id, a]));
+  return `<div class="card"><div class="row between"><div><h1>History</h1><p class="muted" style="margin:6px 0 0">Every test, exam and practice run, with the questions you lost marks on and why.</p></div><div class="row"><button class="pri" data-hact="manual">Log a paper score</button><a class="btn" href="#log">Mistake patterns</a></div></div>
+   <div class="row" style="margin-top:12px">${[["all", "All subjects"]].concat(B.subjects.map(x => [x.id, x.name])).map(([k, n]) => `<button class="sm ${sub === k ? "pri" : ""}" data-hsub="${k}">${esc(n)}</button>`).join("")}</div>
+   <div class="grid three" style="margin-top:14px"><div><div class="k">Tests logged</div><div class="num" style="font-size:36px">${graph.length}</div></div><div><div class="k">Average, last 5</div><div class="num" style="font-size:36px">${avg(last5) === null ? "—" : avg(last5) + "%"}</div>${prev5.length ? `<div class="muted">${avg(last5) - avg(prev5) >= 0 ? "▲" : "▼"} ${Math.abs(avg(last5) - avg(prev5))} points vs the 5 before</div>` : ""}</div><div><div class="k">Mistakes ready to retest</div><div class="num" style="font-size:36px">${ready.length}</div>${ready.length ? `<button class="sm pri" data-hact="retest">Retest top ${Math.min(10, ready.length)}</button>` : later.length ? `<div class="muted">next one ${new Date(Math.min(...later.map(x => x.due))).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</div>` : ""}</div></div>
+   ${graph.length > 1 ? `<div style="margin-top:14px">${sparkPct(graph)}</div>` : `<p class="muted" style="margin-top:12px">Your score graph appears once you've done or logged two tests.</p>`}</div>
+  ${rt.length ? `<div class="card" style="margin-top:16px"><h2>What to retest</h2><p class="muted">Questions you lost marks on, most important first: how many marks you lost, how often, and why (concept gaps rank above slips). They wait for their spacing gap before they're “ready”, because retesting the next day only checks memory. A question drops off once you get it right twice.</p>
+   <div class="list" style="margin-top:8px">${rt.slice(0, 12).map(x => `<div class="row between"><div><b>${esc(NODE[x.q.n] ? NODE[x.q.n].name : "")}</b> <span class="muted">· ${esc(qLabel(x.q))} · last ${ST.q[x.id].sc}/${x.q.m} · wrong ${x.wrong}×${x.fixes ? " · right once since" : ""}</span><div class="muted">${esc(x.last.c || "no cause")}${x.last.note ? ": " + esc(x.last.note) : ""}</div></div>${x.ready ? `<button class="sm" data-retry="${x.id}">Retest now</button>` : `<span class="muted">ready ${new Date(x.due).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>`}</div>`).join("")}</div></div>` : ""}
+  <div class="card" style="margin-top:16px"><div class="row between"><h2>Log</h2><div class="row">${[["tests", "Tests & exams"], ["practice", "Practice runs"], ["all", "Everything"]].map(([k, n]) => `<button class="sm ${sf === k ? "pri" : ""}" data-hs="${k}">${n}</button>`).join("")}</div></div>
+   ${list.length ? `<div class="grid" style="gap:8px;margin-top:10px">${list.slice(0, 100).map(x => { const at = (x.att || []).map(id => amap[id]).filter(Boolean), wrong = at.filter(a => a.sc < a.mx), pct = Math.round(x.sc / x.mx * 100);
+     return `<details class="lrow" style="display:block"><summary style="cursor:pointer;list-style:none"><div class="row between"><div><b>${esc(x.name)}</b> <span class="tag t-x">${esc(x.kind || STYPE[x.type] || x.type)}</span><div class="muted">${new Date(x.ts).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} · ${esc(SUB[x.s] ? SUB[x.s].name : "")}${at.length ? ` · ${at.length} question${at.length > 1 ? "s" : ""} · ${wrong.length ? wrong.length + " with marks lost" : "no marks lost"}` : ""}${x.time ? ` · ${Math.round(x.time)}${x.mins ? " of " + x.mins : ""} min` : ""}${x.planned && x.planned > x.mx ? ` · marked ${x.mx} of ${x.planned} marks` : ""}</div></div><div style="text-align:right"><div class="num" style="font-size:24px;color:var(--${pct >= 75 ? "good" : pct >= 50 ? "warn" : "bad"})">${pct}%</div><div class="muted">${x.sc}/${x.mx}</div></div></div></summary>
+     ${x.note ? `<p class="muted">${esc(x.note)}</p>` : ""}${at.length ? `<div class="list" style="margin-top:8px">${at.map(a => { const q = QS[a.q], fixed = ST.q[a.q] && ST.q[a.q].ts > a.ts && ST.q[a.q].r === "f"; return `<div class="row between"><div><span class="tag ${a.sc >= a.mx ? "t-pd" : fixed ? "t-pd" : "t-x"}">${a.sc}/${a.mx}</span> <b>${esc(NODE[a.n] ? NODE[a.n].name : a.n)}</b> <span class="muted">· ${esc(q ? qLabel(q) : a.q)}</span>${a.sc < a.mx ? `<div class="muted">Why: ${esc(a.c || "—")}${a.note ? ` · ${esc(a.note)}` : ""}${a.miss ? `<br>Missing: ${esc(a.miss)}` : ""}${fixed ? " · fixed since" : ""}</div>` : ""}</div>${q && a.sc < a.mx ? `<button class="sm" data-retry="${a.q}">Retest</button>` : ""}</div>`; }).join("")}</div>` : ""}
+     ${x.ids ? `<div class="row" style="margin-top:8px"><button class="sm" data-exretake-s="${x.id}">Retake this exam</button></div>` : ""}</details>`; }).join("")}</div>` : `<div class="empty">Nothing here yet. Finish a test or practice run, or log a paper score.</div>`}</div>`;
+}
+function logManual() {
+  modal("Log a paper score", `<span style="display:grid;gap:10px;margin-top:8px"><label>What was it<input id="mname" placeholder="e.g. School test: Core, or May 2023 P1 TZ1 on paper"></label>
+   <span class="row"><label style="flex:1">Subject<select id="msub">${B.subjects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></label><label style="flex:1">Type<select id="mkind"><option>School test</option><option>Past paper on paper</option><option>My own exam</option><option>Other</option></select></label></span>
+   <span class="row"><label style="flex:1">Marks<input id="msc" type="number" min="0"></label><label style="flex:1">Out of<input id="mmx" type="number" min="1"></label><label style="flex:1">Date<input id="mdate" type="date" value="${new Date().toISOString().slice(0, 10)}"></label></span>
+   <label>Notes: what went wrong, what's missing<input id="mnote" placeholder="e.g. ran out of time on Q14; forgot normal distribution notation"></label></span>`, "Log it", () => {
+    const name = $("mname").value.trim(), sc = +$("msc").value, mx = +$("mmx").value;
+    if (!name || !(mx > 0) || !(sc >= 0) || sc > mx || $("msc").value === "") { toast("Check the name and marks"); return false; }
+    L.sessions = L.sessions || []; L.sessions.push({ id: Date.now().toString(36) + "m", ts: new Date($("mdate").value + "T12:00").getTime() || Date.now(), name, type: "manual", kind: $("mkind").value, s: $("msub").value, att: [], sc, mx, time: 0, note: $("mnote").value.slice(0, 300) });
+    store(); toast(`Logged ${Math.round(sc / mx * 100)}%`); render();
+  });
+}
 /* ---------------- build your own exam ---------------- */
-const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, mins: "", name: "", draft: null };
+const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, retest: true, mins: "", name: "", draft: null };
 function exPool(nid) {
   const n = NODE[nid], out = [];
   if (EX.src !== "practice") for (const q of n.ib) {
@@ -359,9 +423,15 @@ function exBuild(avoid) {
   const chosen = new Set(), usedPar = new Set(), picks = [], ord = ORDER[EX.sub], sel = ord.filter(n => EX.sel.includes(n));
   // topics with the fewest unseen questions pick first, so shared questions aren't used up by bigger topics
   const unseen = n => exPool(n).filter(q => !seen[q.id]).length;
+  // mistakes that are due come back first: up to half of each topic's slots
+  const due = EX.retest ? retestList(EX.sub).filter(x => x.ready) : [];
+  for (const nid of sel) {
+    const pool = new Set(exPool(nid).map(q => q.id)), want = Math.ceil(EX.per / 2);
+    for (const x of due) { if (picks.filter(p => p.n === nid).length >= want) break; if (pool.has(x.id) && !chosen.has(x.id)) { chosen.add(x.id); usedPar.add(par(x.q)); picks.push({ id: x.id, n: nid, re: 1 }); } }
+  }
   for (const nid of sel.slice().sort((a, b) => unseen(a) - unseen(b))) {
     const pool = exPool(nid).filter(q => !chosen.has(q.id));
-    for (let k = 0; k < EX.per; k++) {
+    for (let k = picks.filter(p => p.n === nid).length; k < EX.per; k++) {
       let best = null, bk = null;
       for (const q of pool) {
         if (chosen.has(q.id)) continue;
@@ -377,7 +447,7 @@ function exBuild(avoid) {
   // keep parts of the same real question together, in order
   const marks = picks.reduce((a, x) => a + QS[x.id].m, 0), auto = Math.round(picks.reduce((a, x) => a + QS[x.id].m * exMins(QS[x.id]), 0));
   const short = sel.filter(n => picks.filter(x => x.n === n).length < EX.per);
-  EX.draft = { ids: picks.map(x => x.id), topics: sel, marks, mins: +EX.mins > 0 ? +EX.mins : auto, auto, short };
+  EX.draft = { ids: picks.map(x => x.id), re: picks.filter(x => x.re).map(x => x.id), topics: sel, marks, mins: +EX.mins > 0 ? +EX.mins : auto, auto, short };
 }
 function vExam() {
   const sid = EX.sub, sel = new Set(EX.sel), units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
@@ -386,10 +456,10 @@ function vExam() {
   const past = (L.exams || []).slice().reverse();
   if (EX.draft) {
     const d = EX.draft;
-    return `<div class="card"><div class="row between"><div><h1>${esc(EX.name || "My exam")}</h1><p class="muted" style="margin:6px 0 0">${d.ids.length} questions · ${d.marks} marks · ${d.mins} minutes · ${d.topics.length} topics</p></div><div class="row"><button data-exact="back">Change settings</button><button data-exact="shuffle">New questions</button><button class="pri" data-exact="start">Start exam</button></div></div>
+    return `<div class="card"><div class="row between"><div><h1>${esc(EX.name || "My exam")}</h1><p class="muted" style="margin:6px 0 0">${d.ids.length} questions · ${d.marks} marks · ${d.mins} minutes · ${d.topics.length} topics${d.re.length ? ` · ${d.re.length} ${d.re.length > 1 ? "are mistakes" : "is a mistake"} due for a retest` : ""}</p></div><div class="row"><button data-exact="back">Change settings</button><button data-exact="shuffle">New questions</button><button class="pri" data-exact="start">Start exam</button></div></div>
      ${d.short.length ? `<div class="warn" style="margin-top:12px">Fewer than ${EX.per} question${EX.per > 1 ? "s" : ""} were available for: ${d.short.map(n => esc(NODE[n].name)).join(", ")}.${EX.src === "ib" ? " Try “Real IB + my practice questions”, or load more papers." : ""}</div>` : ""}
      <p class="muted" style="margin-top:12px">How it works: you sit the whole exam first, on paper, against the clock. No markschemes until you press <b>Finish &amp; mark</b>. Then you mark each question with its markscheme and get your total.</p>
-     <div class="list" style="margin-top:10px">${d.ids.map((id, i) => { const q = QS[id]; return `<div class="row between"><div><b>${i + 1}.</b> ${q.ib ? `${esc(q.ib.label)} · Q${q.ib.q}${q.ib.L ? "(" + q.ib.L + ")" : ""}` : "Practice question"} <span class="muted">· ${(q.nodes || [q.n]).filter(n => NODE[n]).map(n => esc(NODE[n].name)).join(", ")}</span></div><span class="muted">${q.m} mark${q.m > 1 ? "s" : ""}</span></div>`; }).join("")}</div></div>`;
+     <div class="list" style="margin-top:10px">${d.ids.map((id, i) => { const q = QS[id]; return `<div class="row between"><div><b>${i + 1}.</b> ${d.re.includes(id) ? `<span class="tag t-x">Retest</span> ` : ""}${q.ib ? `${esc(q.ib.label)} · Q${q.ib.q}${q.ib.L ? "(" + q.ib.L + ")" : ""}` : "Practice question"} <span class="muted">· ${(q.nodes || [q.n]).filter(n => NODE[n]).map(n => esc(NODE[n].name)).join(", ")}</span></div><span class="muted">${q.m} mark${q.m > 1 ? "s" : ""}</span></div>`; }).join("")}</div></div>`;
   }
   return `<div class="card"><h1>Build an exam</h1><p class="muted">Pick the topics, how many questions per topic, and where the questions come from. You sit it timed, then mark it with the markschemes and see your score per topic.</p>
    <div class="grid three" style="margin-top:14px">
@@ -400,6 +470,7 @@ function vExam() {
     <label>Question style<select id="exstyle" ${EX.src === "practice" || sid !== "math" ? "disabled" : ""}><option value="any" ${EX.style === "any" ? "selected" : ""}>Any</option><option value="p1" ${EX.style === "p1" ? "selected" : ""}>Paper 1 style (short, whole questions)</option><option value="p23" ${EX.style === "p23" ? "selected" : ""}>Paper 2/3 style (parts of long questions)</option></select></label>
     <label>Time (minutes)<input id="exmins" type="number" min="5" value="${esc(EX.mins)}" placeholder="auto, like the real exam"></label></div>
    <label class="chk" style="margin-top:10px"><input type="checkbox" id="exfresh" ${EX.fresh ? "checked" : ""}> Rotate questions: least-seen first, so repeats only come once a topic runs out</label>
+   <label class="chk" style="margin-top:4px"><input type="checkbox" id="exretest" ${EX.retest ? "checked" : ""}> Bring back my mistakes that are due for a retest (up to half of each topic's questions)</label>
    ${sid === "math" && EX.src !== "practice" ? `<p class="muted" style="margin-top:6px">${loaded ? `Uses the ${loaded} past papers loaded in this browser.` : `No past papers are loaded in this browser yet. Load them in <a href="#papers">Past papers</a> first.`}</p>` : ""}
    <div class="row" style="margin-top:14px">${tests.map(t => `<button class="sm" data-exq="t:${t.id}">Topics from “${esc(t.name)}”</button>`).join("")}${sid === "math" ? `<button class="sm" data-exq="core">All Core</button>` : ""}<button class="sm" data-exq="all">Select all</button><button class="sm" data-exq="none">Clear</button><span class="muted" id="excount">${sel.size} selected</span></div>
    <div class="pick">${units.map(u => `<div class="u"><b>${esc(u)}</b><button class="sm" data-exunit="${esc(u)}">Toggle unit</button></div>${ORDER[sid].filter(n => NODE[n].unit === u).map(n => { const k = exPool(n).length; return `<label class="chk"><input type="checkbox" data-exsel="${n}" ${sel.has(n) ? "checked" : ""}> ${esc(NODE[n].name)} <span class="muted">(${k})</span></label>`; }).join("")}`).join("")}</div>
@@ -415,7 +486,7 @@ function exFinishSit() { P.tsit = (Date.now() - P.t0) / 60e3; P.phase = "mark"; 
 function vExamDone() {
   const e = P.exam, mx = P.ids.slice(0, P.scores.length).reduce((a, id) => a + QS[id].m, 0), sc = P.scores.reduce((a, b) => a + b, 0), pct = mx ? sc / mx : 0;
   const per = {}; P.ids.forEach((id, i) => { if (i >= P.scores.length) return; const q = QS[id], n = (q.nodes || [q.n]).find(x => e.topics.includes(x)) || q.n; per[n] = per[n] || [0, 0]; per[n][0] += P.scores[i]; per[n][1] += q.m; });
-  if (!P.saved) { L.exams = L.exams || []; L.exams.push({ id: Date.now().toString(36), ts: Date.now(), name: e.name, ids: P.ids.slice(), topics: e.topics, mins: e.mins, time: P.tsit || 0, sc, mx }); store(); P.saved = true; }
+  if (!P.saved) { L.exams = L.exams || []; L.exams.push({ id: Date.now().toString(36), sid: P.sid, ts: Date.now(), name: e.name, ids: P.ids.slice(), topics: e.topics, mins: e.mins, time: P.tsit || 0, sc, mx }); store(); P.saved = true; }
   const rows = Object.entries(per).filter(([n]) => NODE[n]).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]);
   return `<div class="play card"><h1 style="text-align:center">${esc(e.name)}: finished</h1><p class="num" style="font-size:52px;margin:14px 0;text-align:center;color:var(--pen)">${sc}/${mx}</p>
   <p class="muted" style="text-align:center">${Math.round(pct * 100)}% · you took ${Math.round(P.tsit || 0)} of ${e.mins} minutes${P.tsit > e.mins ? " (over time)" : ""}</p>
@@ -466,7 +537,7 @@ function vSettings() {
 /* ---------------- play ---------------- */
 function startRun(ids, label, mode, limit) {
   ids = ids.filter(id => QS[id]); if (!ids.length) { toast("Nothing to practise here"); return; }
-  P = { ids, i: 0, label, mode: mode || "topic", limit: limit || 0, t0: Date.now(), res: [] }; resetQ(); render();
+  P = { ids, i: 0, label, mode: mode || "topic", limit: limit || 0, t0: Date.now(), res: [], sid: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) }; resetQ(); render();
 }
 function resetQ() { Object.assign(P, { shown: false, ticks: new Set(), step: 0, cause: null, qi: P.i, qs: Date.now() }); }
 function nodeRun(nid) {
@@ -496,7 +567,7 @@ function vPlay() {
   ${q.ib ? `<div class="card qbody"><div class="muted" style="margin-bottom:8px">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
   ${P.mode === "exam" && P.phase === "sit" ? `<p class="muted">Exam conditions: answer on paper, no markscheme yet. Move freely between questions.</p><div class="row"><button data-exact="prevq" ${P.i ? "" : "disabled"}>← Previous</button>${P.i < P.ids.length - 1 ? `<button class="pri" data-exact="nextq">Next →</button>` : ""}<button ${P.i === P.ids.length - 1 ? `class="pri"` : ""} data-exact="finish">Finish &amp; mark</button><button data-exact="quitexam">Quit exam</button></div>`
   : !P.shown ? `<p class="muted">Answer on paper first, like in the exam. Then mark yourself honestly.</p><div class="row"><button class="pri" data-act="show">Show markscheme</button><button data-act="skip">Skip</button><button data-act="quit">End run</button></div>`
-  : `<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
+  : `${(() => { const w = L.attempts.filter(a => a.q === q.id && a.sc < a.mx).pop(); return w ? `<div class="warn" style="margin-bottom:10px">Last time: ${w.sc}/${w.mx}, ${esc(w.c || "no cause")}${w.note ? ": " + esc(w.note) : ""}${w.miss ? `. Missing: ${esc(w.miss)}` : ""}</div>` : ""; })()}<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
     ${sc < q.m ? `<p style="margin:14px 0 0;font-weight:600">Why did you lose ${q.m - sc === 1 ? "that mark" : "those marks"}?</p><div class="causes">${CAUSES.map(c => `<button data-cause="${esc(c)}" class="${P.cause === c ? "on" : ""}">${c}</button>`).join("")}</div><textarea id="note" placeholder="Optional: the rule you missed, in one line"></textarea>` : ""}
     <div class="row" style="margin-top:14px"><button class="pri" data-act="save">${sc < q.m && !P.cause ? "Pick a cause to save" : "Save & next"}</button></div>`}</div>`;
 }
@@ -512,7 +583,7 @@ function saveAnswer() {
   const miss = q.pts ? q.pts.filter((p, i) => !P.ticks.has(i)).map(p => `${p.k} ${p.t}`).join("; ") : "";
   const a = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), q: q.id, s: q.s, n: q.n, sc, mx: q.m, miss, c: sc < q.m ? P.cause : "", note: ($("note") ? $("note").value : "").slice(0, 200), mode: P.mode };
   const before = lvlOf(ST.xp), stBefore = nodeStat(q.n).st;
-  L.attempts.push(a); L.pending.push(a); store(); derive();
+  a.sess = P.sid; L.attempts.push(a); L.pending.push(a); sessAdd(a); store(); derive();
   const after = lvlOf(ST.xp), stAfter = nodeStat(q.n).st;
   P.res.push(sc >= q.m ? "f" : sc > 0 ? "p" : "m"); if (P.scores) P.scores.push(sc); P.i++; resetQ(); if (P.mode === "exam") P.shown = true;
   if (stAfter !== stBefore && (stAfter === "pd" || stAfter === "m")) toast(`${NODE[q.n].name}: ${STATUS[stAfter][0]}!`);
@@ -534,7 +605,7 @@ function logPastPaper(nid) {
 /* ---------------- render ---------------- */
 function render() {
   hud(); const v = $("view"), r = route;
-  v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r === "exam" ? vExam() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "papers" ? vPapers() : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "settings" ? vSettings() : vHome();
+  v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r === "exam" ? vExam() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "papers" ? vPapers() : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "history" ? vHistory() : r === "settings" ? vSettings() : vHome();
   clearInterval(tick);
   if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const b = QS[P.ids[P.i]].ib; if (b.stem) showCrops("pdfstem", b.paper, "q", b.stem); if (P.prev === P.ids[P.i] && b.prev.length) showCrops("pdfprev", b.paper, "q", b.prev); showCrops("pdfq", b.paper, "q", b.qc); if (P.shown && b.mc) showCrops("pdfm", b.paper, "ms", b.mc); }
   if (P && P.i < P.ids.length) {
@@ -551,7 +622,7 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake]");
+  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s]");
   if (!el) return; const d = el.dataset;
   const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
   if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
@@ -575,6 +646,11 @@ document.addEventListener("click", e => {
     let t = L.tests.find(x => x.id === d.tsave); if (!t) { t = { id: Date.now().toString(36), since: Date.now(), ticks: {} }; L.tests.push(t); }
     Object.assign(t, { name, s: filt.__tsub, date: $("tdate").value, nodes: sel, upd: Date.now() }); L.testsDirty = true; store(); queuePush(); delete filt.__tsel; delete filt.__tsub; delete filt.__tf; return go("t-" + t.id); }
   if (d.tdel) return modal("Delete this test?", "Your progress on the topics stays. Only the test is removed.", "Delete", () => { L.tests = L.tests.filter(x => x.id !== d.tdel); L.testsDirty = true; store(); queuePush(); go("tests"); });
+  if (d.hact === "manual") return logManual();
+  if (d.hact === "retest") return retestRun(filt.__hsub && filt.__hsub !== "all" ? filt.__hsub : null);
+  if (d.hs) { filt.__hs = d.hs; return render(); }
+  if (d.hsub) { filt.__hsub = d.hsub; return render(); }
+  if (d.exretakeS) { const S = (L.sessions || []).find(x => x.id === d.exretakeS); if (S) exStart(S.ids.filter(id => QS[id]), S.name, S.mins || 60, S.topics || []); return; }
   if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = t.s === "math" ? "ib" : "practice"; EX.sel = t.nodes.slice(); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
   if (d.exq) { exKeep(); const ord = ORDER[EX.sub]; if (d.exq === "all") EX.sel = ord.slice(); else if (d.exq === "none") EX.sel = []; else if (d.exq === "core") EX.sel = ord.filter(n => NODE[n].core); else { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sel = t.nodes.slice(); if (!EX.name) EX.name = t.name + " mock"; } } return render(); }
   if (d.exunit) { exKeep(); const ns = ORDER[EX.sub].filter(n => NODE[n].unit === d.exunit), sel = new Set(EX.sel), all = ns.every(n => sel.has(n)); ns.forEach(n => all ? sel.delete(n) : sel.add(n)); EX.sel = [...sel]; return render(); }
@@ -606,7 +682,7 @@ document.addEventListener("click", e => {
   if (a === "export") { const b = new Blob([JSON.stringify(L)], { type: "application/json" }), u = URL.createObjectURL(b), x = document.createElement("a"); x.href = u; x.download = "ibquest-backup-" + today() + ".json"; x.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); return; }
   if (a === "reset") return modal("Reset all progress?", "This clears the attempts saved in this browser. Rows already in your sheet stay there and come back on the next sync. To start completely fresh, also clear the IBQ Attempts tab.", "Reset", () => { const set = L.set; L = blank(); L.set = set; store(); derive(); render(); });
 });
-function exKeep() { const g = id => $(id); if (!g("exsub")) return; EX.name = g("exname").value; EX.sub = g("exsub").value; EX.per = +g("exper").value; EX.src = g("exsrc").value; EX.style = g("exstyle").value; EX.mins = g("exmins").value; EX.fresh = g("exfresh").checked; }
+function exKeep() { const g = id => $(id); if (!g("exsub")) return; EX.name = g("exname").value; EX.sub = g("exsub").value; EX.per = +g("exper").value; EX.src = g("exsrc").value; EX.style = g("exstyle").value; EX.mins = g("exmins").value; EX.fresh = g("exfresh").checked; EX.retest = g("exretest").checked; }
 function keepTestFields() { const n = $("tname"), d = $("tdate"); if (n) filt.__tf = { name: n.value, date: d.value }; }
 document.addEventListener("change", e => {
   const t = e.target;
@@ -649,6 +725,8 @@ async function boot() {
   }
   try { (await IDB.keys()).forEach(k => HAVE.add(k)); } catch (e) {}
   L = load();
+  L.sessions = L.sessions || [];
+  for (const e of L.exams || []) if (!e.sid && !L.sessions.some(x => x.id === "x" + e.id)) L.sessions.push({ id: "x" + e.id, ts: e.ts, name: e.name, type: "exam", s: "math", att: [], sc: e.sc, mx: e.mx, time: e.time, mins: e.mins, ids: e.ids, topics: e.topics });
   if (!L.tests.length && !L.seeded) { L.tests = B.presets.map(p => ({ id: p.id, name: p.name, s: p.subject, date: "", nodes: p.nodes.slice(), upd: Date.now() })); L.seeded = true; L.testsDirty = true; store(); }
   derive(); route = location.hash.slice(1) || "home"; render(); setSync(L.set.url ? "busy" : "off"); pull();
 }
