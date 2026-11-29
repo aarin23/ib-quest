@@ -520,7 +520,7 @@ const _render = render; render = function () { _render(); restoreTestFields(); }
 
 /* ---------------- boot ---------------- */
 async function boot() {
-  try { B = await (await fetch("bank.json", { cache: "no-cache" })).json(); }
+  try { B = await (await fetch("bank.json?t=" + Date.now(), { cache: "no-store" })).json(); }
   catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
   for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [], ib: [] }); ORDER[s.id].push(n.id); } }
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
