@@ -384,7 +384,7 @@ function vHistory() {
    ${list.length ? `<div class="grid" style="gap:8px;margin-top:10px">${list.slice(0, 100).map(x => { const at = (x.att || []).map(id => amap[id]).filter(Boolean), wrong = at.filter(a => a.sc < a.mx), pct = Math.round(x.sc / x.mx * 100);
      return `<details class="lrow" style="display:block"><summary style="cursor:pointer;list-style:none"><div class="row between"><div><b>${esc(x.name)}</b> <span class="tag t-x">${esc(x.kind || STYPE[x.type] || x.type)}</span><div class="muted">${new Date(x.ts).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })} · ${esc(SUB[x.s] ? SUB[x.s].name : "")}${at.length ? ` · ${at.length} question${at.length > 1 ? "s" : ""} · ${wrong.length ? wrong.length + " with marks lost" : "no marks lost"}` : ""}${x.time ? ` · ${Math.round(x.time)}${x.mins ? " of " + x.mins : ""} min` : ""}${x.planned && x.planned > x.mx ? ` · marked ${x.mx} of ${x.planned} marks` : ""}</div></div><div style="text-align:right"><div class="num" style="font-size:24px;color:var(--${pct >= 75 ? "good" : pct >= 50 ? "warn" : "bad"})">${pct}%</div><div class="muted">${x.sc}/${x.mx}</div></div></div></summary>
      ${x.note ? `<p class="muted">${esc(x.note)}</p>` : ""}${at.length ? `<div class="list" style="margin-top:8px">${at.map(a => { const q = QS[a.q], fixed = ST.q[a.q] && ST.q[a.q].ts > a.ts && ST.q[a.q].r === "f"; return `<div class="row between"><div><span class="tag ${a.sc >= a.mx ? "t-pd" : fixed ? "t-pd" : "t-x"}">${a.sc}/${a.mx}</span> <b>${esc(NODE[a.n] ? NODE[a.n].name : a.n)}</b> <span class="muted">· ${esc(q ? qLabel(q) : a.q)}</span>${a.sc < a.mx ? `<div class="muted">Why: ${esc(a.c || "—")}${a.note ? ` · ${esc(a.note)}` : ""}${a.miss ? `<br>Missing: ${esc(a.miss)}` : ""}${fixed ? " · fixed since" : ""}</div>` : ""}</div>${q && a.sc < a.mx ? `<button class="sm" data-retry="${a.q}">Retest</button>` : ""}</div>`; }).join("")}</div>` : ""}
-     ${x.ids ? `<div class="row" style="margin-top:8px"><button class="sm" data-exretake-s="${x.id}">Retake this exam</button></div>` : ""}</details>`; }).join("")}</div>` : `<div class="empty">Nothing here yet. Finish a test or practice run, or log a paper score.</div>`}</div>`;
+     <div class="row" style="margin-top:8px">${x.ids ? `<button class="sm" data-exretake-s="${x.id}">Retake this exam</button>` : ""}<button class="sm" data-hdel="${x.id}">Delete</button></div></details>`; }).join("")}</div>` : `<div class="empty">Nothing here yet. Finish a test or practice run, or log a paper score.</div>`}</div>`;
 }
 function logManual() {
   modal("Log a paper score", `<span style="display:grid;gap:10px;margin-top:8px"><label>What was it<input id="mname" placeholder="e.g. School test: Core, or May 2023 P1 TZ1 on paper"></label>
@@ -640,7 +640,7 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s]");
+  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel]");
   if (!el) return; const d = el.dataset;
   const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
   if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
@@ -667,6 +667,12 @@ document.addEventListener("click", e => {
   if (d.hact === "manual") return logManual();
   if (d.hact === "retest") return retestRun(filt.__hsub && filt.__hsub !== "all" ? filt.__hsub : null);
   if (d.hs) { filt.__hs = d.hs; return render(); }
+  if (d.hdel) { const S = (L.sessions || []).find(x => x.id === d.hdel); if (!S) return; const n = (S.att || []).length;
+    return modal("Delete this from History?", `<span style="display:grid;gap:10px;margin-top:6px"><span>${esc(S.name)} · ${new Date(S.ts).toLocaleDateString()} · ${S.sc}/${S.mx}</span>${n ? `<label class="chk"><input type="checkbox" id="hdelatt"> Also remove its ${n} answer${n > 1 ? "s" : ""} from my topic progress, XP and retest list</label><span class="muted">Leave this unticked to keep the practice counting. Answers already sent to your Google Sheet stay there either way.</span>` : ""}</span>`, "Delete", () => {
+      const also = $("hdelatt") && $("hdelatt").checked, ids = new Set(S.att || []);
+      L.sessions = L.sessions.filter(x => x.id !== S.id); L.exams = (L.exams || []).filter(e => e.sid !== S.id && "x" + e.id !== S.id);
+      if (also && ids.size) { L.attempts = L.attempts.filter(a => !ids.has(a.id)); L.pending = L.pending.filter(a => !ids.has(a.id)); derive(); }
+      store(); toast("Deleted"); render(); }); }
   if (d.hsub) { filt.__hsub = d.hsub; return render(); }
   if (d.exretakeS) { const S = (L.sessions || []).find(x => x.id === d.exretakeS); if (S) exStart(S.ids.filter(id => QS[id]), S.name, S.mins || 60, S.topics || []); return; }
   if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = t.s === "math" ? "ib" : "practice"; EX.sel = t.nodes.slice(); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
