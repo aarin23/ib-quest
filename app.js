@@ -45,13 +45,34 @@ function derive() {
   ST = s;
 }
 
+/* ---------------- test scope: a test can start fresh, ignoring earlier ticks and attempts ---------------- */
+let SCOPE = null; const SCACHE = {};
+function qmapSince(since) {
+  const q = {};
+  for (const a of L.attempts.filter(a => a.ts >= since).sort((x, y) => x.ts - y.ts)) {
+    if (!QS[a.q]) continue; const f = a.mx ? a.sc / a.mx : 0, o = q[a.q] || { n: 0, box: 0 };
+    o.n++; o.sc = a.sc; o.mx = a.mx; o.ts = a.ts; o.r = f >= 1 ? "f" : f > 0 ? "p" : "m";
+    if (f >= 1) o.box = o.n === 1 ? 3 : o.box + 1; else o.box = 0; o.miss = a.miss || ""; q[a.q] = o;
+  }
+  return q;
+}
+function scopeOf(t) {
+  if (!t || !t.since) return null;
+  const k = t.id + ":" + t.since + ":" + L.attempts.length, c = SCACHE[t.id];
+  if (c && c.k === k) return c.s;
+  const sc = { t, q: qmapSince(t.since) }; SCACHE[t.id] = { k, s: sc }; return sc;
+}
+function inTest(t, fn) { const sv = SCOPE; SCOPE = scopeOf(t); try { return fn(); } finally { SCOPE = sv; } }
+function SQ() { return SCOPE ? SCOPE.q : ST.q; }
+function globalStat(nid) { const sv = SCOPE; SCOPE = null; try { return nodeStat(nid); } finally { SCOPE = sv; } }
+
 /* ---------------- node logic ---------------- */
 function rowKey(tab, topic) { return tab + "|" + topic; }
 function rowsOf(nid) {
   const n = NODE[nid], tab = SUB[n.s].tab;
   return n.rows.map(r => {
     const k = rowKey(tab, r.topic), live = LIVE && LIVE[k];
-    const done = k in L.watched ? L.watched[k] : live ? live.done : false;
+    const done = SCOPE ? !!(SCOPE.t.ticks || {})[k] : k in L.watched ? L.watched[k] : live ? live.done : false;
     const v = live && live.v.length ? live.v : r.v;
     return { topic: r.topic, k, done, v };
   });
@@ -60,7 +81,8 @@ function nodeStat(nid) {
   const n = NODE[nid], qs = n.qs, rows = rowsOf(nid);
   const watchedN = rows.filter(r => r.done).length;
   let sc = 0, mx = 0, tsc = 0, tmx = 0, tried = 0, boxOk = true;
-  for (const q of qs) { mx += q.m; const o = ST.q[q.id]; if (o) { tried++; sc += o.sc; tsc += o.sc; tmx += o.mx; if (o.box < 4) boxOk = false; } else boxOk = false; }
+  const SQm = SQ();
+  for (const q of qs) { mx += q.m; const o = SQm[q.id]; if (o) { tried++; sc += o.sc; tsc += o.sc; tmx += o.mx; if (o.box < 4) boxOk = false; } else boxOk = false; }
   const pct = mx ? sc / mx : 0, acc = tmx ? tsc / tmx : 0, all = qs.length > 0 && tried === qs.length;
   let st = "ns";
   if (!qs.length) st = rows.length && watchedN === rows.length ? "w" : "nq";
@@ -73,7 +95,7 @@ function nodeStat(nid) {
 }
 function prevNode(nid) { const o = ORDER[NODE[nid].s], i = o.indexOf(nid); for (let j = i - 1; j >= 0; j--) if (NODE[o[j]].qs.length) return o[j]; return null; }
 function firstOpen(sid) { return ORDER[sid].find(n => NODE[n].qs.length && !nodeStat(n).passed) || null; }
-function gate(nid) { const p = prevNode(nid); if (!p || !NODE[nid].qs.length) return null; return nodeStat(p).passed ? null : p; }
+function gate(nid) { if (SCOPE) return null; const p = prevNode(nid); if (!p || !NODE[nid].qs.length) return null; return nodeStat(p).passed ? null : p; }
 function weakText(nid) {
   const out = [];
   for (const q of NODE[nid].qs) { const o = ST.q[q.id]; if (o && o.r !== "f" && o.miss) out.push(o.miss); }
@@ -139,9 +161,10 @@ function modal(title, bodyHtml, yesText, onYes) {
   $("mno").onclick = () => $("modal").classList.remove("show");
 }
 const pips = d => `<span class="pips" title="Difficulty ${d}/3">${[1,2,3].map(i => `<i class="${i <= d ? "on" : ""}"></i>`).join("")}</span>`;
-const tagOf = st => `<span class="tag ${STATUS[st][1]}">${STATUS[st][0]}</span>`;
+const tagOf = st => `<span class="tag ${STATUS[st][1]}">${SCOPE && st === "w" ? "Gone over" : STATUS[st][0]}</span>`;
 const daysLeft = t => t.date ? Math.ceil((new Date(t.date + "T23:59").getTime() - Date.now()) / DAY) : null;
-function readiness(t) { const ns = t.nodes.filter(n => NODE[n] && NODE[n].qs.length); if (!ns.length) return 0; return ns.filter(n => nodeStat(n).passed).length / ns.length; }
+function readiness(t) { return inTest(t, () => readiness0(t)); }
+function readiness0(t) { const ns = t.nodes.filter(n => NODE[n] && NODE[n].qs.length); if (!ns.length) return 0; return ns.filter(n => nodeStat(n).passed).length / ns.length; }
 
 /* ---------------- real IB papers (stored only in this browser) ---------------- */
 const IDB = {
@@ -202,7 +225,7 @@ async function importFiles(files) {
   }
   return out;
 }
-function ibRun(nid) { const qs = NODE[nid].ib.slice().sort((a, b) => (ST.q[a.id] ? 1 : 0) - (ST.q[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
+function ibRun(nid) { const SQm = SQ(), qs = NODE[nid].ib.slice().sort((a, b) => (SQm[a.id] ? 1 : 0) - (SQm[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
 function vPapers() {
   const all = Object.values(QS).filter(q => q.ib && q.ib.L), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
@@ -225,6 +248,10 @@ function hud() {
 
 /* ---------------- views ---------------- */
 function nextUp() {
+  const t0 = L.tests.filter(t => daysLeft(t) === null || daysLeft(t) >= 0).sort((a, b) => (a.date || "9") < (b.date || "9") ? -1 : 1)[0];
+  return inTest(t0, nextUp0);
+}
+function nextUp0() {
   const tests = L.tests.filter(t => daysLeft(t) === null || daysLeft(t) >= 0).sort((a, b) => (a.date || "9") < (b.date || "9") ? -1 : 1);
   const pool = tests.length ? tests[0].nodes : B.subjects.flatMap(s => ORDER[s.id]);
   const cand = pool.filter(n => NODE[n] && NODE[n].qs.length && !nodeStat(n).passed);
@@ -249,15 +276,17 @@ function mapRow(nid) {
   const n = NODE[nid], s = nodeStat(nid), rows = rowsOf(nid), g = gate(nid), locked = g && L.set.hard;
   const multi = rows.length > 1;
   const sheet = multi
-    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} videos watched</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Videos</summary>${rows.map(r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" data-watch="${esc(r.k)}" ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`).join("")}</details>`
-    : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" data-watch="${esc(rows[0].k)}" ${rows[0].done ? "checked" : ""}> Watched</label>` : ""}`;
+    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Videos</summary>${rows.map(r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`).join("")}</details>`
+    : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE ? "Gone over" : "Watched"}</label>` : ""}`;
   const quest = n.qs.length
     ? `<div class="row between"><span class="row">${tagOf(s.st)}${firstOpen(n.s) === nid ? `<span class="tag t-x">Next up</span>` : ""}</span><span class="muted">${s.tried}/${s.n} done · ${Math.round(s.pct * 100)}%</span></div><div class="row" style="margin:8px 0"><div class="mbar"><i style="width:${s.pct * 100}%;background:var(--${SUB[n.s].color})"></i></div></div>
        ${locked ? `<div class="muted" style="color:var(--warn)">Locked: pass ${esc(NODE[g].name)} first</div>` : ""}
        <div class="row" style="margin-top:6px"><button class="pri sm" data-node="${nid}" ${locked ? "disabled" : ""}>${s.tried ? "Continue" : "Start"} (${s.n})</button><button class="sm" data-pp="${nid}">Log past-paper Q</button></div>`
     : `<div class="row between">${tagOf(s.st)}</div><div class="muted" style="margin-top:6px">Questions for this topic are coming in a later batch.</div><button class="sm" data-pp="${nid}" style="margin-top:6px">Log past-paper Q</button>`;
-  const ibl = n.ib.length ? `<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)"><span class="muted">Real IB exam questions: ${n.ib.filter(q => ST.q[q.id]).length}/${n.ib.length} done</span><button class="sm" data-ibnode="${nid}">Practise real IB (${n.ib.length})</button></div>` : "";
-  return `<div class="map ${locked ? "locked" : ""}" id="n-${nid}"><div class="sheet">${sheet}</div><div>${quest}${ibl}</div></div>`;
+  const ibl = n.ib.length ? `<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)"><span class="muted">Real IB exam questions: ${n.ib.filter(q => SQ()[q.id]).length}/${n.ib.length} done</span><button class="sm" data-ibnode="${nid}">Practise real IB (${n.ib.length})</button></div>` : "";
+  let before = "";
+  if (SCOPE) { const g0 = globalStat(nid); before = `<div class="muted" style="margin-top:6px;font-size:12px">Before this test: ${!g0.tried ? "not practised yet" : g0.st === "m" ? "mastered" : g0.passed ? "passed" : Math.round(g0.acc * 100) + "% accuracy"}${g0.rowsN ? ` · ${g0.watchedN}/${g0.rowsN} watched` : ""}</div>`; }
+  return `<div class="map ${locked ? "locked" : ""}" id="n-${nid}"><div class="sheet">${sheet}${before}</div><div>${quest}${ibl}</div></div>`;
 }
 function vSubject(sid) {
   const s = SUB[sid], f = filt[sid] || "all", units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
@@ -275,7 +304,8 @@ function vTests() {
   return `<div class="card"><div class="row between"><h1>Tests</h1><a class="btn pri" href="#te-new">New test</a></div><p class="muted">Pick the topics a test covers. You get every matching row from your sheet, all the questions, a readiness score and a day-by-day plan.</p></div>
   <div class="grid" style="margin-top:16px">${L.tests.map(t => { const r = readiness(t), dl = daysLeft(t); return `<div class="card row between"><div style="flex:1"><h2>${esc(t.name)}</h2><div class="muted">${esc(SUB[t.s] ? SUB[t.s].name : "")} · ${t.nodes.length} topics · ${dl === null ? "no date yet" : dl < 0 ? "done" : dl + " days left"}</div><div class="row" style="margin-top:8px"><div class="mbar"><i style="width:${r * 100}%;background:var(--good)"></i></div><span class="muted">${Math.round(r * 100)}% ready</span></div></div><a class="btn pri" href="#t-${t.id}">Open</a></div>`; }).join("") || `<div class="empty">No tests yet.</div>`}</div>`;
 }
-function testPlan(t) {
+function testPlan(t) { return inTest(t, () => testPlan0(t)); }
+function testPlan0(t) {
   const ns = t.nodes.filter(n => NODE[n] && NODE[n].qs.length && !nodeStat(n).passed)
     .sort((a, b) => { const A = nodeStat(a), Bs = nodeStat(b); return (A.tried ? A.acc : -1) - (Bs.tried ? Bs.acc : -1); });
   const dl = daysLeft(t); if (dl === null || dl < 1) return null;
@@ -285,6 +315,9 @@ function testPlan(t) {
 }
 function vTest(id) {
   const t = L.tests.find(x => x.id === id); if (!t) return `<div class="empty">Test not found. <a href="#tests">Back to tests</a></div>`;
+  return inTest(t, () => vTest0(t));
+}
+function vTest0(t) {
   const r = readiness(t), dl = daysLeft(t), qn = t.nodes.reduce((a, n) => a + (NODE[n] ? NODE[n].qs.length : 0), 0), plan = testPlan(t);
   const sorted = t.nodes.filter(n => NODE[n]);
   return `<div class="card"><div class="row between"><div><h1>${esc(t.name)}</h1><p class="muted" style="margin:6px 0 0">${esc(SUB[t.s] ? SUB[t.s].name : "")} · ${t.nodes.length} topics · ${qn} questions</p></div>
@@ -293,7 +326,8 @@ function vTest(id) {
    <div><div class="k">Time left</div><div class="num" style="font-size:40px">${dl === null ? "—" : Math.max(dl, 0)}</div><div class="muted">${dl === null ? "set the date above" : "days"}</div></div>
    <div><div class="k">Do now</div><div class="row" style="margin-top:6px"><button class="pri" data-mock="${t.id}">Mock paper (timed)</button><button data-alltest="${t.id}">Practise weakest</button></div></div></div></div>
   ${plan ? `<div class="card" style="margin-top:16px"><h2>Day-by-day plan</h2><p class="muted">${plan.left} topics still to pass, about ${plan.per} per day. Weakest first. The day before the test is for a mock and your error log.</p><div class="days" style="margin-top:10px">${plan.out.map((d, i) => `<div class="day ${i === 0 ? "today" : ""}"><b>${i === 0 ? "Today" : d.d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</b><div>${d.ns.map(n => `<a href="#" data-node="${n}">${esc(NODE[n].name)}</a>`).join(" · ")}</div></div>`).join("")}</div></div>` : ""}
-  <div class="colhead"><span>Study sheet</span><span>IB Quest</span></div>${sorted.map(mapRow).join("")}`;
+  <div class="card" style="margin-top:16px"><div class="row between"><div>${t.since ? `<b>Fresh start: ${new Date(t.since).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</b><div class="muted">Ticks and scores on this page only count what you've done for this test since then. Your normal progress and your sheet aren't changed. "Before" shows how strong you already were.</div>` : `<b>This test still shows your old ticks</b><div class="muted">Start fresh to go over every topic again from zero for this test. Your normal progress and your sheet aren't changed.</div>`}</div><button ${t.since ? "" : `class="pri"`} data-tfresh="${t.id}">${t.since ? "Start over again" : "Start fresh"}</button></div></div>
+  <div class="colhead"><span>Study sheet${t.since ? " (gone over for this test)" : ""}</span><span>IB Quest</span></div>${sorted.map(mapRow).join("")}`;
 }
 function vTestEdit(id) {
   const t = id === "new" ? { id: "new", name: "", s: "math", date: "", nodes: [] } : L.tests.find(x => x.id === id);
@@ -345,7 +379,7 @@ function resetQ() { Object.assign(P, { shown: false, ticks: new Set(), step: 0, 
 function nodeRun(nid) {
   const g = gate(nid); if (g && L.set.hard) { toast("Pass " + NODE[g].name + " first"); return; }
   if (g) setTimeout(() => toast("Heads up: " + NODE[g].name + " isn't passed yet"), 50);
-  const rank = q => { const o = ST.q[q.id]; return !o ? 0 : o.r !== "f" ? 1 : 2; };
+  const rank = q => { const o = SQ()[q.id]; return !o ? 0 : o.r !== "f" ? 1 : 2; };
   const qs = NODE[nid].qs.slice().sort((a, b) => rank(a) - rank(b) || a.d - b.d);
   startRun(qs.map(q => q.id), NODE[nid].name, "topic");
 }
@@ -421,10 +455,11 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-logf]");
+  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf]");
   if (!el) return; const d = el.dataset;
-  if (d.node) { e.preventDefault(); return nodeRun(d.node); }
-  if (d.ibnode) return ibRun(d.ibnode);
+  const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
+  if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
+  if (d.ibnode) return curT ? inTest(curT, () => ibRun(d.ibnode)) : ibRun(d.ibnode);
   if (d.ibq) return startRun([d.ibq], "Real IB question", "topic");
   if (d.fullpaper) { const p = PAPER[d.fullpaper]; return startRun(p.qs.map(x => `ib:${p.id}:${x.n}`), p.label + " (full paper)", "mock", p.mins * 60e3); }
   if (d.pp) return logPastPaper(d.pp);
@@ -433,12 +468,15 @@ document.addEventListener("click", e => {
   if (d.retry) return startRun([d.retry], "Retry", "retry");
   if (d.cause) { const n = $("note") ? $("note").value : ""; P.cause = d.cause; render(); if ($("note")) $("note").value = n; return; }
   if (d.step) { P.step = +d.step; return render(); }
-  if (d.mock) { const t = L.tests.find(x => x.id === d.mock); return t && mockRun(t); }
-  if (d.alltest) { const t = L.tests.find(x => x.id === d.alltest); if (!t) return; const plan = t.nodes.filter(n => NODE[n] && NODE[n].qs.length && !nodeStat(n).passed).sort((a, b) => nodeStat(a).acc - nodeStat(b).acc); return plan[0] ? nodeRun(plan[0]) : toast("Every topic in this test is passed"); }
+  if (d.mock) { const t = L.tests.find(x => x.id === d.mock); return t && inTest(t, () => mockRun(t)); }
+  if (d.alltest) { const t = L.tests.find(x => x.id === d.alltest); if (!t) return; return inTest(t, () => { const plan = t.nodes.filter(n => NODE[n] && NODE[n].qs.length && !nodeStat(n).passed).sort((a, b) => nodeStat(a).acc - nodeStat(b).acc); return plan[0] ? nodeRun(plan[0]) : toast("Every topic in this test is passed"); }); }
+  if (d.tfresh) { const t = L.tests.find(x => x.id === d.tfresh); if (!t) return;
+    const doIt = () => { t.since = Date.now(); t.ticks = {}; t.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); toast("Fresh start: every topic in this test is unticked"); };
+    return t.since ? modal("Start this test over?", "All ticks and scores for this test go back to zero. Your normal progress, your attempts and your sheet stay as they are.", "Start over", doIt) : doIt(); }
   if (d.tq) { const sid = filt.__tsub; let sel = []; if (d.tq === "all") sel = ORDER[sid].slice(); if (d.tq === "core") sel = ORDER[sid].filter(n => NODE[n].core); if (d.tq === "watched") sel = ORDER[sid].filter(n => nodeStat(n).watchedN > 0); keepTestFields(); filt.__tsel = sel; return render(); }
   if (d.tunit) { const ns = ORDER[filt.__tsub].filter(n => NODE[n].unit === d.tunit), sel = new Set(filt.__tsel), all = ns.every(n => sel.has(n)); ns.forEach(n => all ? sel.delete(n) : sel.add(n)); keepTestFields(); filt.__tsel = [...sel]; return render(); }
   if (d.tsave) { const name = $("tname").value.trim() || "Untitled test", sel = filt.__tsel || []; if (!sel.length) return toast("Select at least one topic");
-    let t = L.tests.find(x => x.id === d.tsave); if (!t) { t = { id: Date.now().toString(36) }; L.tests.push(t); }
+    let t = L.tests.find(x => x.id === d.tsave); if (!t) { t = { id: Date.now().toString(36), since: Date.now(), ticks: {} }; L.tests.push(t); }
     Object.assign(t, { name, s: filt.__tsub, date: $("tdate").value, nodes: sel, upd: Date.now() }); L.testsDirty = true; store(); queuePush(); delete filt.__tsel; delete filt.__tsub; delete filt.__tf; return go("t-" + t.id); }
   if (d.tdel) return modal("Delete this test?", "Your progress on the topics stays. Only the test is removed.", "Delete", () => { L.tests = L.tests.filter(x => x.id !== d.tdel); L.testsDirty = true; store(); queuePush(); go("tests"); });
   const a = d.act; if (!a) return;
@@ -461,6 +499,7 @@ function keepTestFields() { const n = $("tname"), d = $("tdate"); if (n) filt.__
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset.tick !== undefined) { const i = +t.dataset.tick; t.checked ? P.ticks.add(i) : P.ticks.delete(i); const n = $("note") ? $("note").value : ""; render(); if ($("note")) $("note").value = n; return; }
+  if (t.dataset.twatch) { const [tid, ...k] = t.dataset.twatch.split("|"), x = L.tests.find(y => y.id === tid); if (x) { x.ticks = x.ticks || {}; const key = k.join("|"); if (t.checked) x.ticks[key] = Date.now(); else delete x.ticks[key]; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
   if (t.dataset.watch) { const k = t.dataset.watch, [tab, ...rest] = k.split("|"), topic = rest.join("|"); L.watched[k] = t.checked; store(); watchQ.push({ tab, topics: [topic], completed: t.checked }); queuePush(); render(); return; }
   if (t.dataset.tsel) { const sel = new Set(filt.__tsel); t.checked ? sel.add(t.dataset.tsel) : sel.delete(t.dataset.tsel); filt.__tsel = [...sel]; $("tcount").textContent = sel.size + " selected"; return; }
   if (t.dataset.tdate) { const x = L.tests.find(y => y.id === t.dataset.tdate); if (x) { x.date = t.value; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
