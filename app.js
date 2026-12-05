@@ -123,14 +123,19 @@ async function pull() {
     const have = new Set(L.attempts.map(a => a.id));
     for (const a of j.attempts) if (!have.has(a.id) && a.id) L.attempts.push(a);
     for (const k of Object.keys(L.watched)) if (LIVE[k] && LIVE[k].done === L.watched[k]) delete L.watched[k];
-    if (j.tests.length && !L.testsDirty) L.tests = j.tests;
+    if (j.tests.length) {   // merge by test: keep whichever copy was changed last, so a click never gets undone by an older sheet copy
+      const mine = Object.fromEntries(L.tests.map(t => [t.id, t]));
+      const merged = j.tests.map(t => mine[t.id] && (mine[t.id].upd || 0) >= (t.upd || 0) ? mine[t.id] : t);
+      for (const t of L.tests) if (!j.tests.some(x => x.id === t.id) && L.testsDirty) merged.push(t);
+      if (!L.testsDirty) L.tests = merged; else { const ids = new Set(L.tests.map(t => t.id)); L.tests = L.tests.map(t => merged.find(x => x.id === t.id) || t).concat(merged.filter(t => !ids.has(t.id))); }
+    }
     store(); derive(); setSync("ok"); push(); render();
   } catch (e) { setSync("err", "Sync error"); console.warn(e); }
 }
-let pushT = null, pushing = false, dirtyNodes = new Set(), watchQ = [];
+let pushT = null, pushing = false, pushAgain = false, dirtyNodes = new Set(), watchQ = [];
 function queuePush(nids) { (nids || []).forEach(n => dirtyNodes.add(n)); clearTimeout(pushT); pushT = setTimeout(push, 1200); }
 async function push() {
-  if (!L.set.url || pushing) return; pushing = true; setSync("busy");
+  if (!L.set.url) return; if (pushing) { pushAgain = true; return; } pushing = true; setSync("busy");
   try {
     if (L.pending.length) { await api("attempts", { items: L.pending.slice() }); L.pending = []; store(); }
     const items = [];
@@ -140,10 +145,10 @@ async function push() {
     if (items.length) await api("rows", { items });
     if (dirtyNodes.size || items.length) await api("topics", { rows: topicTable() });
     dirtyNodes.clear();
-    if (L.testsDirty) { await api("tests", { rows: L.tests.map(t => [t.id, t.name, SUB[t.s] ? SUB[t.s].name : t.s, t.date || "", t.nodes.length, Math.round(readiness(t) * 100), JSON.stringify(t)]) }); L.testsDirty = false; store(); }
+    if (L.testsDirty) { const snap = JSON.stringify(L.tests); await api("tests", { rows: L.tests.map(t => [t.id, t.name, SUB[t.s] ? SUB[t.s].name : t.s, t.date || "", t.nodes.length, Math.round(readiness(t) * 100), JSON.stringify(t)]) }); if (JSON.stringify(L.tests) === snap) L.testsDirty = false; else pushAgain = true; store(); }
     setSync("ok");
   } catch (e) { setSync("err"); console.warn(e); }
-  pushing = false;
+  pushing = false; if (pushAgain) { pushAgain = false; queuePush(); }
 }
 function topicTable() {
   const out = [];
