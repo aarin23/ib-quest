@@ -5,7 +5,7 @@ const CAUSES = ["Concept gap", "Set-up / which formula", "Careless slip", "Calcu
 const TIPS = {"Concept gap":"rewatch the topic video, then redo 3 easy questions the same day.","Set-up / which formula":"before calculating, write the knowns, the unknown and the formula that links them.","Careless slip":"re-read the question and check units, signs and 3 s.f. before moving on.","Calculator / GDC":"drill the exact button sequence until it's automatic.","Command term / wording":"underline the command term (show, hence, justify) before writing.","Diagram / labels":"redraw the diagram from a blank page, fully labelled, in under a minute.","Ran out of time":"do timed sets at about 1 minute per mark."};
 const TITLES = [[1,"Fresher"],[3,"Grinder"],[5,"Scholar"],[8,"Examiner"],[12,"Seven-seeker"],[16,"45-pointer"]];
 const DAY = 864e5, BOX = [1,3,7,21,60], MPM = {math:1.1, phys:1.3, econ:2};
-const STATUS = {ns:["Not started","t-ns"], w:["Watched","t-w"], pg:["Practising","t-pg"], pd:["Practised","t-pd"], m:["Mastered","t-m"], nq:["No questions yet","t-ns"]};
+const STATUS = {ns:["Not started","t-ns"], w:["Watched","t-w"], pg:["Practising","t-pg"], pd:["Practised","t-pd"], m:["Mastered","t-m"], k:["Confident ✓","t-m"], nq:["No questions yet","t-ns"]};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeUrl = u => /^https:\/\//.test(u || "") ? esc(u) : "";
@@ -57,10 +57,11 @@ function qmapSince(since) {
   return q;
 }
 function scopeOf(t) {
-  if (!t || !t.since) return null;
+  if (!t) return null;
+  if (!t.since) return { t, q: ST.q, fresh: false };      // older test: own "confident" marks, normal progress
   const k = t.id + ":" + t.since + ":" + L.attempts.length, c = SCACHE[t.id];
   if (c && c.k === k) return c.s;
-  const sc = { t, q: qmapSince(t.since) }; SCACHE[t.id] = { k, s: sc }; return sc;
+  const sc = { t, q: qmapSince(t.since), fresh: true }; SCACHE[t.id] = { k, s: sc }; return sc;
 }
 function inTest(t, fn) { const sv = SCOPE; SCOPE = scopeOf(t); try { return fn(); } finally { SCOPE = sv; } }
 function SQ() { return SCOPE ? SCOPE.q : ST.q; }
@@ -72,7 +73,7 @@ function rowsOf(nid) {
   const n = NODE[nid], tab = SUB[n.s].tab;
   return n.rows.map(r => {
     const k = rowKey(tab, r.topic), live = LIVE && LIVE[k];
-    const done = SCOPE ? !!(SCOPE.t.ticks || {})[k] : k in L.watched ? L.watched[k] : live ? live.done : false;
+    const done = SCOPE && SCOPE.fresh ? !!(SCOPE.t.ticks || {})[k] : k in L.watched ? L.watched[k] : live ? live.done : false;
     const v = live && live.v.length ? live.v : r.v;
     return { topic: r.topic, k, done, v };
   });
@@ -91,6 +92,7 @@ function nodeStat(nid) {
   else if (tried) st = "pg";
   else if (watchedN) st = "w";
   const conf = tried ? (acc >= .9 ? 5 : acc >= .75 ? 4 : acc >= .5 ? 3 : acc >= .25 ? 2 : 1) : 0;
+  if (SCOPE && (SCOPE.t.known || {})[nid]) return { st: "k", pct: 1, acc, tried, n: qs.length, watchedN, rowsN: rows.length, conf: 5, passed: true, known: true };
   return { st, pct, acc, tried, n: qs.length, watchedN, rowsN: rows.length, conf, passed: st === "pd" || st === "m" };
 }
 function prevNode(nid) { const o = ORDER[NODE[nid].s], i = o.indexOf(nid); for (let j = i - 1; j >= 0; j--) if (NODE[o[j]].qs.length) return o[j]; return null; }
@@ -161,10 +163,10 @@ function modal(title, bodyHtml, yesText, onYes) {
   $("mno").onclick = () => $("modal").classList.remove("show");
 }
 const pips = d => `<span class="pips" title="Difficulty ${d}/3">${[1,2,3].map(i => `<i class="${i <= d ? "on" : ""}"></i>`).join("")}</span>`;
-const tagOf = st => `<span class="tag ${STATUS[st][1]}">${SCOPE && st === "w" ? "Gone over" : STATUS[st][0]}</span>`;
+const tagOf = st => `<span class="tag ${STATUS[st][1]}">${SCOPE && SCOPE.fresh && st === "w" ? "Gone over" : STATUS[st][0]}</span>`;
 const daysLeft = t => t.date ? Math.ceil((new Date(t.date + "T23:59").getTime() - Date.now()) / DAY) : null;
 function readiness(t) { return inTest(t, () => readiness0(t)); }
-function readiness0(t) { const ns = t.nodes.filter(n => NODE[n] && NODE[n].qs.length); if (!ns.length) return 0; return ns.filter(n => nodeStat(n).passed).length / ns.length; }
+function readiness0(t) { const ns = t.nodes.filter(n => NODE[n] && (NODE[n].qs.length || (t.known || {})[n])); if (!ns.length) return 0; return ns.filter(n => nodeStat(n).passed).length / ns.length; }
 
 /* ---------------- real IB papers (stored only in this browser) ---------------- */
 const IDB = {
@@ -281,16 +283,17 @@ function mapRow(nid) {
   const n = NODE[nid], s = nodeStat(nid), rows = rowsOf(nid), g = gate(nid), locked = g && L.set.hard;
   const multi = rows.length > 1;
   const sheet = multi
-    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Videos</summary>${rows.map(r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`).join("")}</details>`
-    : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE ? "Gone over" : "Watched"}</label>` : ""}`;
+    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Videos</summary>${rows.map(r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`).join("")}</details>`
+    : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE && SCOPE.fresh ? "Gone over" : "Watched"}</label>` : ""}`;
+  const kb = SCOPE ? `<button class="sm ${s.known ? "pri" : ""}" data-tknow="${esc(SCOPE.t.id + "|" + nid)}" title="Counts this topic as done for this test only">${s.known ? "✓ Confident (undo)" : "Mark as confident"}</button>` : "";
   const quest = n.qs.length
     ? `<div class="row between"><span class="row">${tagOf(s.st)}${firstOpen(n.s) === nid ? `<span class="tag t-x">Next up</span>` : ""}</span><span class="muted">${s.tried}/${s.n} done · ${Math.round(s.pct * 100)}%</span></div><div class="row" style="margin:8px 0"><div class="mbar"><i style="width:${s.pct * 100}%;background:var(--${SUB[n.s].color})"></i></div></div>
        ${locked ? `<div class="muted" style="color:var(--warn)">Locked: pass ${esc(NODE[g].name)} first</div>` : ""}
-       <div class="row" style="margin-top:6px"><button class="pri sm" data-node="${nid}" ${locked ? "disabled" : ""}>${s.tried ? "Continue" : "Start"} (${s.n})</button><button class="sm" data-pp="${nid}">Log past-paper Q</button></div>`
-    : `<div class="row between">${tagOf(s.st)}</div><div class="muted" style="margin-top:6px">Questions for this topic are coming in a later batch.</div><button class="sm" data-pp="${nid}" style="margin-top:6px">Log past-paper Q</button>`;
+       <div class="row" style="margin-top:6px"><button class="pri sm" data-node="${nid}" ${locked ? "disabled" : ""}>${s.tried ? "Continue" : "Start"} (${s.n})</button><button class="sm" data-pp="${nid}">Log past-paper Q</button>${kb}</div>`
+    : `<div class="row between">${tagOf(s.st)}${kb}</div><div class="muted" style="margin-top:6px">Questions for this topic are coming in a later batch.</div><button class="sm" data-pp="${nid}" style="margin-top:6px">Log past-paper Q</button>`;
   const ibl = n.ib.length ? `<div class="row" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)"><span class="muted">Real IB exam questions: ${n.ib.filter(q => SQ()[q.id]).length}/${n.ib.length} done</span><button class="sm" data-ibnode="${nid}">Practise real IB (${n.ib.length})</button></div>` : "";
   let before = "";
-  if (SCOPE) { const g0 = globalStat(nid); before = `<div class="muted" style="margin-top:6px;font-size:12px">Before this test: ${!g0.tried ? "not practised yet" : g0.st === "m" ? "mastered" : g0.passed ? "passed" : Math.round(g0.acc * 100) + "% accuracy"}${g0.rowsN ? ` · ${g0.watchedN}/${g0.rowsN} watched` : ""}</div>`; }
+  if (SCOPE && SCOPE.fresh) { const g0 = globalStat(nid); before = `<div class="muted" style="margin-top:6px;font-size:12px">Before this test: ${!g0.tried ? "not practised yet" : g0.st === "m" ? "mastered" : g0.passed ? "passed" : Math.round(g0.acc * 100) + "% accuracy"}${g0.rowsN ? ` · ${g0.watchedN}/${g0.rowsN} watched` : ""}</div>`; }
   return `<div class="map ${locked ? "locked" : ""}" id="n-${nid}"><div class="sheet">${sheet}${before}</div><div>${quest}${ibl}</div></div>`;
 }
 function vSubject(sid) {
@@ -327,7 +330,7 @@ function vTest0(t) {
   const sorted = t.nodes.filter(n => NODE[n]);
   return `<div class="card"><div class="row between"><div><h1>${esc(t.name)}</h1><p class="muted" style="margin:6px 0 0">${esc(SUB[t.s] ? SUB[t.s].name : "")} · ${t.nodes.length} topics · ${qn} questions</p></div>
    <div class="row"><label style="min-width:170px">Test date<input type="date" data-tdate="${t.id}" value="${esc(t.date || "")}"></label><a class="btn" href="#te-${t.id}">Edit topics</a></div></div>
-   <div class="grid three" style="margin-top:16px"><div><div class="k">Readiness</div><div class="num" style="font-size:40px">${Math.round(r * 100)}%</div><div class="muted">topics passed</div></div>
+   <div class="grid three" style="margin-top:16px"><div><div class="k">Readiness</div><div class="num" style="font-size:40px">${Math.round(r * 100)}%</div><div class="muted">topics passed or marked confident${Object.keys(t.known || {}).length ? ` (${Object.keys(t.known).filter(n => t.nodes.includes(n)).length} confident)` : ""}</div></div>
    <div><div class="k">Time left</div><div class="num" style="font-size:40px">${dl === null ? "—" : Math.max(dl, 0)}</div><div class="muted">${dl === null ? "set the date above" : "days"}</div></div>
    <div><div class="k">Do now</div><div class="row" style="margin-top:6px"><button class="pri" data-mock="${t.id}">Mock paper (timed)</button><button data-alltest="${t.id}">Practise weakest</button><button data-exq="t:${t.id}" data-exfrom="1">Build exam</button></div></div></div></div>
   ${plan ? `<div class="card" style="margin-top:16px"><h2>Day-by-day plan</h2><p class="muted">${plan.left} topics still to pass, about ${plan.per} per day. Weakest first. The day before the test is for a mock and your error log.</p><div class="days" style="margin-top:10px">${plan.out.map((d, i) => `<div class="day ${i === 0 ? "today" : ""}"><b>${i === 0 ? "Today" : d.d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</b><div>${d.ns.map(n => `<a href="#" data-node="${n}">${esc(NODE[n].name)}</a>`).join(" · ")}</div></div>`).join("")}</div></div>` : ""}
@@ -640,7 +643,7 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel]");
+  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel],[data-tknow]");
   if (!el) return; const d = el.dataset;
   const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
   if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
@@ -664,6 +667,8 @@ document.addEventListener("click", e => {
     let t = L.tests.find(x => x.id === d.tsave); if (!t) { t = { id: Date.now().toString(36), since: Date.now(), ticks: {} }; L.tests.push(t); }
     Object.assign(t, { name, s: filt.__tsub, date: $("tdate").value, nodes: sel, upd: Date.now() }); L.testsDirty = true; store(); queuePush(); delete filt.__tsel; delete filt.__tsub; delete filt.__tf; return go("t-" + t.id); }
   if (d.tdel) return modal("Delete this test?", "Your progress on the topics stays. Only the test is removed.", "Delete", () => { L.tests = L.tests.filter(x => x.id !== d.tdel); L.testsDirty = true; store(); queuePush(); go("tests"); });
+  if (d.tknow) { const [tid, nid] = d.tknow.split("|"), t = L.tests.find(x => x.id === tid); if (!t) return; t.known = t.known || {};
+    if (t.known[nid]) delete t.known[nid]; else t.known[nid] = Date.now(); t.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); return; }
   if (d.hact === "manual") return logManual();
   if (d.hact === "retest") return retestRun(filt.__hsub && filt.__hsub !== "all" ? filt.__hsub : null);
   if (d.hs) { filt.__hs = d.hs; return render(); }
@@ -675,8 +680,8 @@ document.addEventListener("click", e => {
       store(); toast("Deleted"); render(); }); }
   if (d.hsub) { filt.__hsub = d.hsub; return render(); }
   if (d.exretakeS) { const S = (L.sessions || []).find(x => x.id === d.exretakeS); if (S) exStart(S.ids.filter(id => QS[id]), S.name, S.mins || 60, S.topics || []); return; }
-  if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = t.s === "math" ? "ib" : "practice"; EX.sel = t.nodes.slice(); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
-  if (d.exq) { exKeep(); const ord = ORDER[EX.sub]; if (d.exq === "all") EX.sel = ord.slice(); else if (d.exq === "none") EX.sel = []; else if (d.exq === "core") EX.sel = ord.filter(n => NODE[n].core); else { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sel = t.nodes.slice(); if (!EX.name) EX.name = t.name + " mock"; } } return render(); }
+  if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = t.s === "math" ? "ib" : "practice"; EX.sel = t.nodes.filter(n => !(t.known || {})[n]); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
+  if (d.exq) { exKeep(); const ord = ORDER[EX.sub]; if (d.exq === "all") EX.sel = ord.slice(); else if (d.exq === "none") EX.sel = []; else if (d.exq === "core") EX.sel = ord.filter(n => NODE[n].core); else { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sel = t.nodes.filter(n => !(t.known || {})[n]); if (!EX.name) EX.name = t.name + " mock"; } } return render(); }
   if (d.exunit) { exKeep(); const ns = ORDER[EX.sub].filter(n => NODE[n].unit === d.exunit), sel = new Set(EX.sel), all = ns.every(n => sel.has(n)); ns.forEach(n => all ? sel.delete(n) : sel.add(n)); EX.sel = [...sel]; return render(); }
   if (d.exretake) { const e = (L.exams || []).find(x => x.id === d.exretake); if (e) exStart(e.ids.filter(id => QS[id]), e.name, e.mins, e.topics); return; }
   if (d.exact) {
