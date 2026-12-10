@@ -209,10 +209,13 @@ async function showCrops(elId, pid, kind, crops) {
   if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
   el.innerHTML = `<div class="muted">Loading…</div>`; const out = [];
   try {
-    for (const [p, y0, y1] of crops) {
+    for (const [p, y0, y1, x0, x1] of crops) {
       const ck = key + ":" + p; if (!CANV.has(ck)) CANV.set(ck, await renderPage(key, p));
       const full = CANV.get(ck), sc = full._s, top = Math.max(0, Math.floor(y0 * sc)), h = Math.min(full.height - top, Math.ceil((y1 - y0) * sc));
-      const c = document.createElement("canvas"); c.width = full.width; c.height = Math.max(1, h); c.getContext("2d").drawImage(full, 0, top, full.width, h, 0, 0, full.width, h); out.push(c);
+      const left = x0 === undefined ? 0 : Math.max(0, Math.floor(x0 * sc)), w = x1 === undefined ? full.width - left : Math.min(full.width - left, Math.ceil((x1 - x0) * sc));
+      const c = document.createElement("canvas"); c.width = w; c.height = Math.max(1, h); c.getContext("2d").drawImage(full, left, top, w, h, 0, 0, w, h);
+      if (x0 !== undefined) { c.style.width = Math.round(w / sc * 1.6) + "px"; c.style.maxWidth = "100%"; }
+      out.push(c);
     }
   } catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
   if ($(elId) !== el) return; el.innerHTML = ""; out.forEach(c => el.appendChild(c));
@@ -241,9 +244,10 @@ function vPapers() {
   const all = Object.values(QS).filter(q => q.ib && (q.ib.L || !PAPER[q.ib.paper].qs.find(x => x.n === q.ib.q).parts.length)), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
   <label class="btn pri" style="margin-top:8px">Load PDFs (question papers and markschemes)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
-  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Paper 1 questions are practised whole; Paper 2 and 3 questions are split into parts. Each one is also listed under its topics on the Math AI HL page.</p></div>
-  ${B.papers.map(p => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
-   return `<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
+  <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Every question is split into its parts, each filed under the topics it tests. Each one is also listed under its topics on that subject's topic map. Multiple-choice questions show the answer letter from the markscheme when you reveal it.</p></div>
+  ${B.papers.map((p, i) => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
+   const sub = p.subject || "math", head = i === 0 || (B.papers[i - 1].subject || "math") !== sub ? `<h1 style="margin-top:22px">${esc(SUB[sub].name)}</h1>` : "";
+   return `${head}<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
    <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row" style="margin-top:4px;gap:4px">${q.parts.map(pt => { const pid = id + pt.L, po = ST.q[pid]; return `<button class="sm ${po ? (po.sc === po.mx ? "t-pd" : "t-w") : ""}" title="${pt.m} marks: ${esc(pt.nodes.map(n => NODE[n].name).join(", "))}" data-ibq="${pid}">(${pt.L})</button>`; }).join("")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">${q.parts.length ? "Whole question" : "Practise"}</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
 }
 
@@ -304,7 +308,7 @@ function mapRow(nid) {
 function vSubject(sid) {
   const s = SUB[sid], f = filt[sid] || "all", units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
   const show = nid => { const n = NODE[nid], st = nodeStat(nid).st; return f === "all" || (f === "ib" && n.ib.length) || (f === "core" && n.core) || (f === "todo" && n.qs.length && !["pd", "m"].includes(st)) || (f === "q" && n.qs.length); };
-  const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(sid === "math" ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
+  const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(IBSUB(sid) ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
   return `<div class="card" style="border-left:6px solid var(--${s.color})"><h1>${esc(s.name)}</h1><p class="muted" style="margin:8px 0 0">Left: your study sheet (videos, watched). Right: IB Quest (questions, status). Pass = every question tried and at least 75% of the marks. Mastered = 90% or more and still right on a spaced review.</p>
    <p style="margin:10px 0 0;font-size:15px">More practice: ${s.links.map(l => `<a href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(" · ")}</p></div>
    <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div>
@@ -406,18 +410,19 @@ function logManual() {
   });
 }
 /* ---------------- build your own exam ---------------- */
+const IBSUB = sid => (B.papers || []).some(p => (p.subject || "math") === sid);
 const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, retest: true, mins: "", name: "", draft: null };
 function exPool(nid) {
   const n = NODE[nid], out = [];
   if (EX.src !== "practice") for (const q of n.ib) {
     if (!HAVE.has(q.ib.paper + ":q")) continue;
-    if (EX.style === "p1" && q.ib.L) continue; if (EX.style === "p23" && !q.ib.L) continue;
+    if (EX.style === "p1" && q.p !== "P1") continue; if (EX.style === "p23" && q.p === "P1") continue;
     out.push(q);
   }
   if (EX.src !== "ib") out.push(...n.qs);
   return out;
 }
-function exMins(q) { return q.ib && q.p === "P3" ? 75 / 55 : q.ib ? 120 / 110 : MPM[q.s]; }
+function exMins(q) { return q.ib ? (PAPER[q.ib.paper].mpm || (q.p === "P3" ? 75 / 55 : 120 / 110)) : MPM[q.s]; }
 function lexLess(a, b) { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; }
 function exBuild(avoid) {
   // Rotation: least-seen questions first, so repeats only happen once a topic's pool is used up.
@@ -459,7 +464,7 @@ function exBuild(avoid) {
 }
 function vExam() {
   const sid = EX.sub, sel = new Set(EX.sel), units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
-  const loaded = B.papers.filter(p => HAVE.has(p.id + ":q")).length;
+  const loaded = B.papers.filter(p => (p.subject || "math") === EX.sub && HAVE.has(p.id + ":q")).length;
   const tests = L.tests.filter(t => t.s === sid);
   const past = (L.exams || []).slice().reverse();
   if (EX.draft) {
@@ -474,12 +479,12 @@ function vExam() {
     <label>Name<input id="exname" value="${esc(EX.name)}" placeholder="e.g. Core mock 1"></label>
     <label>Subject<select id="exsub">${B.subjects.map(x => `<option value="${x.id}" ${x.id === sid ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
     <label>Questions per topic<select id="exper">${[1, 2, 3, 4, 5].map(k => `<option ${k === EX.per ? "selected" : ""}>${k}</option>`).join("")}</select></label>
-    <label>Questions from<select id="exsrc">${sid === "math" ? `<option value="ib" ${EX.src === "ib" ? "selected" : ""}>Real IB past papers</option><option value="mix" ${EX.src === "mix" ? "selected" : ""}>Real IB + my practice questions</option>` : ""}<option value="practice" ${EX.src === "practice" || sid !== "math" ? "selected" : ""}>Practice questions only</option></select></label>
-    <label>Question style<select id="exstyle" ${EX.src === "practice" || sid !== "math" ? "disabled" : ""}><option value="any" ${EX.style === "any" ? "selected" : ""}>Any</option><option value="p1" ${EX.style === "p1" ? "selected" : ""}>Paper 1 style (short, whole questions)</option><option value="p23" ${EX.style === "p23" ? "selected" : ""}>Paper 2/3 style (parts of long questions)</option></select></label>
+    <label>Questions from<select id="exsrc">${IBSUB(sid) ? `<option value="ib" ${EX.src === "ib" ? "selected" : ""}>Real IB past papers</option><option value="mix" ${EX.src === "mix" ? "selected" : ""}>Real IB + my practice questions</option>` : ""}<option value="practice" ${EX.src === "practice" || !IBSUB(sid) ? "selected" : ""}>Practice questions only</option></select></label>
+    <label>Question style<select id="exstyle" ${EX.src === "practice" || !IBSUB(sid) ? "disabled" : ""}><option value="any" ${EX.style === "any" ? "selected" : ""}>Any</option><option value="p1" ${EX.style === "p1" ? "selected" : ""}>Paper 1 style (short questions${sid === "phys" ? " and multiple choice" : ""})</option><option value="p23" ${EX.style === "p23" ? "selected" : ""}>Paper 2/3 style (long questions)</option></select></label>
     <label>Time (minutes)<input id="exmins" type="number" min="5" value="${esc(EX.mins)}" placeholder="auto, like the real exam"></label></div>
    <label class="chk" style="margin-top:10px"><input type="checkbox" id="exfresh" ${EX.fresh ? "checked" : ""}> Rotate questions: least-seen first, so repeats only come once a topic runs out</label>
    <label class="chk" style="margin-top:4px"><input type="checkbox" id="exretest" ${EX.retest ? "checked" : ""}> Bring back my mistakes that are due for a retest (up to half of each topic's questions)</label>
-   ${sid === "math" && EX.src !== "practice" ? `<p class="muted" style="margin-top:6px">${loaded ? `Uses the ${loaded} past papers loaded in this browser.` : `No past papers are loaded in this browser yet. Load them in <a href="#papers">Past papers</a> first.`}</p>` : ""}
+   ${IBSUB(sid) && EX.src !== "practice" ? `<p class="muted" style="margin-top:6px">${loaded ? `Uses the ${loaded} past papers loaded in this browser.` : `No past papers are loaded in this browser yet. Load them in <a href="#papers">Past papers</a> first.`}</p>` : ""}
    <div class="row" style="margin-top:14px">${tests.map(t => `<button class="sm" data-exq="t:${t.id}">Topics from “${esc(t.name)}”</button>`).join("")}${sid === "math" ? `<button class="sm" data-exq="core">All Core</button>` : ""}<button class="sm" data-exq="all">Select all</button><button class="sm" data-exq="none">Clear</button><span class="muted" id="excount">${sel.size} selected</span></div>
    <div class="pick">${units.map(u => `<div class="u"><b>${esc(u)}</b><button class="sm" data-exunit="${esc(u)}">Toggle unit</button></div>${ORDER[sid].filter(n => NODE[n].unit === u).map(n => { const k = exPool(n).length; return `<label class="chk"><input type="checkbox" data-exsel="${n}" ${sel.has(n) ? "checked" : ""}> ${esc(NODE[n].name)} <span class="muted">(${k})</span></label>`; }).join("")}`).join("")}</div>
    <div class="row" style="margin-top:16px"><button class="pri" data-exact="make">Create exam</button></div></div>
@@ -685,7 +690,7 @@ document.addEventListener("click", e => {
       store(); toast("Deleted"); render(); }); }
   if (d.hsub) { filt.__hsub = d.hsub; return render(); }
   if (d.exretakeS) { const S = (L.sessions || []).find(x => x.id === d.exretakeS); if (S) exStart(S.ids.filter(id => QS[id]), S.name, S.mins || 60, S.topics || []); return; }
-  if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = t.s === "math" ? "ib" : "practice"; EX.sel = t.nodes.filter(n => !(t.known || {})[n]); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
+  if (d.exq && d.exfrom) { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sub = t.s; EX.src = IBSUB(t.s) ? "ib" : "practice"; EX.sel = t.nodes.filter(n => !(t.known || {})[n]); EX.name = t.name + " mock"; EX.draft = null; } return go("exam"); }
   if (d.exq) { exKeep(); const ord = ORDER[EX.sub]; if (d.exq === "all") EX.sel = ord.slice(); else if (d.exq === "none") EX.sel = []; else if (d.exq === "core") EX.sel = ord.filter(n => NODE[n].core); else { const t = L.tests.find(x => x.id === d.exq.slice(2)); if (t) { EX.sel = t.nodes.filter(n => !(t.known || {})[n]); if (!EX.name) EX.name = t.name + " mock"; } } return render(); }
   if (d.exunit) { exKeep(); const ns = ORDER[EX.sub].filter(n => NODE[n].unit === d.exunit), sel = new Set(EX.sel), all = ns.every(n => sel.has(n)); ns.forEach(n => all ? sel.delete(n) : sel.add(n)); EX.sel = [...sel]; return render(); }
   if (d.exretake) { const e = (L.exams || []).find(x => x.id === d.exretake); if (e) exStart(e.ids.filter(id => QS[id]), e.name, e.mins, e.topics); return; }
@@ -727,7 +732,7 @@ document.addEventListener("change", e => {
   if (t.dataset.twatch) { const [tid, ...k] = t.dataset.twatch.split("|"), x = L.tests.find(y => y.id === tid); if (x) { x.ticks = x.ticks || {}; const key = k.join("|"); if (t.checked) x.ticks[key] = Date.now(); else delete x.ticks[key]; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
   if (t.dataset.watch) { const k = t.dataset.watch, [tab, ...rest] = k.split("|"), topic = rest.join("|"); L.watched[k] = t.checked; store(); watchQ.push({ tab, topics: [topic], completed: t.checked }); queuePush(); render(); return; }
   if (t.dataset.exsel) { const sel = new Set(EX.sel); t.checked ? sel.add(t.dataset.exsel) : sel.delete(t.dataset.exsel); EX.sel = [...sel]; $("excount").textContent = sel.size + " selected"; return; }
-  if (["exsub", "exsrc", "exstyle", "exper"].includes(t.id)) { exKeep(); if (t.id === "exsub") { EX.sel = []; if (EX.sub !== "math") EX.src = "practice"; else if (EX.src === "practice") EX.src = "ib"; } return render(); }
+  if (["exsub", "exsrc", "exstyle", "exper"].includes(t.id)) { exKeep(); if (t.id === "exsub") { EX.sel = []; if (!IBSUB(EX.sub)) EX.src = "practice"; else if (EX.src === "practice") EX.src = "ib"; } return render(); }
   if (t.dataset.tsel) { const sel = new Set(filt.__tsel); t.checked ? sel.add(t.dataset.tsel) : sel.delete(t.dataset.tsel); filt.__tsel = [...sel]; $("tcount").textContent = sel.size + " selected"; return; }
   if (t.dataset.tdate) { const x = L.tests.find(y => y.id === t.dataset.tdate); if (x) { x.date = t.value; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
   if (t.id === "tsub") { keepTestFields(); filt.__tsub = t.value; filt.__tsel = []; return render(); }
@@ -747,19 +752,24 @@ async function boot() {
   catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
   for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [], ib: [] }); ORDER[s.id].push(n.id); } }
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
+  // A real IB item is listed under each of its topics, except that a Core topic only gets items that need nothing beyond Core,
+  // so (say) a volume question that needs differentiation never shows up under "Volume and surface area".
+  const ibFile = (q, ns) => { const allCore = ns.every(n => NODE[n] && NODE[n].core); ns.forEach(n => NODE[n] && (!NODE[n].core || allCore) && NODE[n].ib.push(q)); };
   for (const p of B.papers || []) {
-    PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : "P2";
+    PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : p.id.includes("P1") ? "P1" : "P2";
     for (const x of p.qs) {
-      QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: "math", p: pp, m: x.m, d: 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
-      if (!x.parts.length) x.nodes.forEach(n => NODE[n] && NODE[n].ib.push(QS[`ib:${p.id}:${x.n}`]));
+      QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: p.subject || "math", p: pp, m: x.m, d: pp === "P1" ? 2 : 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
+      if (!x.parts.length) ibFile(QS[`ib:${p.id}:${x.n}`], x.nodes);
       let prev = [];
       for (const pt of x.parts) {
         const id = `ib:${p.id}:${x.n}${pt.L}`;
-        const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : 2, ib: { paper: p.id, q: x.n, L: pt.L, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
-        QS[id] = q; pt.nodes.forEach(n => NODE[n] && NODE[n].ib.push(q)); prev = prev.concat(pt.q);
+        const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: p.subject || "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : pp === "P1" ? 1 : 2, ib: { paper: p.id, q: x.n, L: pt.L, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
+        QS[id] = q; ibFile(q, pt.nodes); prev = prev.concat(pt.q);
       }
     }
   }
+  // items whose main topic is this one come first; ones that only touch it come after
+  for (const id in NODE) { const ib = NODE[id].ib; const main = ib.filter(q => q.n === id); NODE[id].ib = main.concat(ib.filter(q => q.n !== id)); }
   try { (await IDB.keys()).forEach(k => HAVE.add(k)); } catch (e) {}
   L = load();
   L.sessions = L.sessions || [];
