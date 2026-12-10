@@ -220,6 +220,16 @@ async function showCrops(elId, pid, kind, crops) {
   } catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
   if ($(elId) !== el) return; el.innerHTML = ""; out.forEach(c => el.appendChild(c));
 }
+// Is this tab running an older copy of the site than the one on GitHub? (An old copy doesn't know the newest papers.)
+async function stale() {
+  try { const v = (await (await fetch("version.json?t=" + Date.now(), { cache: "no-store" })).json()).v; return !!v && v !== B.ver; } catch (e) { return false; }
+}
+const OLDMSG = `This tab is running an older version of IB Quest, so it doesn't know the newest papers yet. <button class="sm pri" onclick="location.reload()">Reload now</button> then load the PDFs again.`;
+async function checkStale() {
+  if (document.hidden || $("newver") || !(await stale())) return;
+  const d = document.createElement("div"); d.id = "newver"; d.className = "newver";
+  d.innerHTML = `A new version of IB Quest is ready. <button class="sm pri" onclick="location.reload()">Reload</button>`; document.body.appendChild(d);
+}
 async function importFiles(files) {
   const lib = await loadPdfjs(), out = [];
   for (const f of files) {
@@ -736,7 +746,8 @@ document.addEventListener("change", e => {
   if (t.dataset.tsel) { const sel = new Set(filt.__tsel); t.checked ? sel.add(t.dataset.tsel) : sel.delete(t.dataset.tsel); filt.__tsel = [...sel]; $("tcount").textContent = sel.size + " selected"; return; }
   if (t.dataset.tdate) { const x = L.tests.find(y => y.id === t.dataset.tdate); if (x) { x.date = t.value; x.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); } return; }
   if (t.id === "tsub") { keepTestFields(); filt.__tsub = t.value; filt.__tsel = []; return render(); }
-  if (t.id === "pdfin" && t.files.length) { $("pdfres").textContent = "Reading PDFs…"; importFiles([...t.files]).then(r => { render(); $("pdfres").textContent = r.join("\n"); }); return; }
+  if (t.id === "pdfin" && t.files.length) { const fs = [...t.files]; $("pdfres").textContent = "Reading PDFs…";
+    stale().then(old => old ? ($("pdfres").innerHTML = OLDMSG) : importFiles(fs).then(r => { render(); $("pdfres").textContent = r.join("\n"); })); return; }
   if (t.id === "ibstep") { const q = QS[P.ids[P.i]]; P.step = Math.max(0, Math.min(q.m, Math.round(+t.value || 0))); const n = $("note") ? $("note").value : ""; render(); if ($("note")) $("note").value = n; return; }
   if (t.id === "sgoal") { L.set.goal = +t.value; store(); return; }
   if (t.id === "shard") { L.set.hard = t.value === "1"; store(); return; }
@@ -749,6 +760,9 @@ const _render = render; render = function () { _render(); restoreTestFields(); }
 /* ---------------- boot ---------------- */
 async function boot() {
   try { B = await (await fetch("bank.json?t=" + Date.now(), { cache: "no-store" })).json(); }
+  catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
+  document.addEventListener("visibilitychange", checkStale); setInterval(checkStale, 10 * 60e3);
+  try { }
   catch (e) { $("view").innerHTML = `<div class="empty">Couldn't load the question bank. Reload the page.</div>`; return; }
   for (const s of B.subjects) { SUB[s.id] = s; ORDER[s.id] = []; for (const n of s.nodes) { NODE[n.id] = Object.assign(n, { s: s.id, qs: [], ib: [] }); ORDER[s.id].push(n.id); } }
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
