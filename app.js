@@ -27,6 +27,7 @@ function derive() {
   for (const a of atts) {
     const f = a.mx ? a.sc / a.mx : 0;
     s.days[dkey(a.ts)] = (s.days[dkey(a.ts)] || 0) + 1;
+    if (!NODE[a.n]) { if (QS[a.q]) a.n = QS[a.q].n; else if ((B.alias || {})[a.n]) a.n = B.alias[a.n][0]; }   // topic was split since this answer was saved
     s.nodeLast[a.n] = a.ts;
     const q = QS[a.q];
     if (q) {
@@ -129,7 +130,7 @@ async function pull() {
       for (const t of L.tests) if (!j.tests.some(x => x.id === t.id) && L.testsDirty) merged.push(t);
       if (!L.testsDirty) L.tests = merged; else { const ids = new Set(L.tests.map(t => t.id)); L.tests = L.tests.map(t => merged.find(x => x.id === t.id) || t).concat(merged.filter(t => !ids.has(t.id))); }
     }
-    store(); derive(); setSync("ok"); push(); render();
+    migrateTests(); store(); derive(); setSync("ok"); push(); render();
   } catch (e) { setSync("err", "Sync error"); console.warn(e); }
 }
 let pushT = null, pushing = false, pushAgain = false, dirtyNodes = new Set(), watchQ = [];
@@ -219,6 +220,16 @@ async function showCrops(elId, pid, kind, crops) {
     }
   } catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
   if ($(elId) !== el) return; el.innerHTML = ""; out.forEach(c => el.appendChild(c));
+}
+// Topics that were split into smaller ones (Physics chapters, Dec 2026): a test that listed the old chapter now lists its parts
+function migrateTests() {
+  const A = B.alias || {}; let ch = false;
+  for (const t of L.tests || []) {
+    if ((t.nodes || []).some(n => A[n] && !NODE[n])) { t.nodes = [...new Set(t.nodes.flatMap(n => A[n] && !NODE[n] ? A[n] : [n]))]; ch = true; }
+    for (const n of Object.keys(t.known || {})) if (A[n] && !NODE[n]) { A[n].forEach(c => t.known[c] = t.known[n]); delete t.known[n]; ch = true; }
+  }
+  if (ch) { L.testsDirty = true; store(); }
+  return ch;
 }
 // Is this tab running an older copy of the site than the one on GitHub? (An old copy doesn't know the newest papers.)
 async function stale() {
@@ -321,10 +332,11 @@ function vSubject(sid) {
   const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(IBSUB(sid) ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
   return `<div class="card" style="border-left:6px solid var(--${s.color})"><h1>${esc(s.name)}</h1><p class="muted" style="margin:8px 0 0">Left: your study sheet (videos, watched). Right: IB Quest (questions, status). Pass = every question tried and at least 75% of the marks. Mastered = 90% or more and still right on a spaced review.</p>
    <p style="margin:10px 0 0;font-size:15px">More practice: ${s.links.map(l => `<a href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(" · ")}</p></div>
-   <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div>
+   <div class="row between" style="margin-top:14px"><div class="row">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div><div class="row"><button class="sm" data-uopen="${sid}:1">Open all chapters</button><button class="sm" data-uopen="${sid}:0">Close all</button></div></div>
    <div class="colhead"><span>Study sheet</span><span>IB Quest</span></div>
-   ${units.map(u => { const ns = ORDER[sid].filter(n => NODE[n].unit === u && show(n)); if (!ns.length) return ""; const wq = ns.filter(n => NODE[n].qs.length), pd = wq.filter(n => nodeStat(n).passed).length;
-     return `<div class="unit"><div class="row between"><h3>${esc(u)}</h3>${wq.length ? `<span class="muted">${pd}/${wq.length} passed</span>` : ""}</div>${ns.map(mapRow).join("")}</div>`; }).join("") || `<div class="empty">Nothing matches this filter.</div>`}`;
+   ${(() => { let lastTheme = null; return units.map(u => { const ns = ORDER[sid].filter(n => NODE[n].unit === u && show(n)); if (!ns.length) return ""; const wq = ns.filter(n => NODE[n].qs.length), pd = wq.filter(n => nodeStat(n).passed).length;
+     const ibn = new Set(ns.flatMap(n => NODE[n].ib.map(q => q.id))).size, th = NODE[ns[0]].theme, head = th && th !== lastTheme ? `<h2 class="theme">${esc(th)}</h2>` : ""; lastTheme = th || lastTheme;
+     return `${head}<details class="unit unitd" data-ukey="${esc(sid + "|" + u)}" ${UOPEN[sid + "|" + u] ? "open" : ""}><summary class="row between"><h3>${esc(u)} <span class="muted" style="font-weight:400">· ${ns.length} topic${ns.length > 1 ? "s" : ""}</span></h3><span class="muted">${wq.length ? `${pd}/${wq.length} passed` : ""}${ibn ? `${wq.length ? " · " : ""}${ibn} real IB` : ""}</span></summary>${ns.map(mapRow).join("")}</details>`; }).join(""); })() || `<div class="empty">Nothing matches this filter.</div>`}`;
 }
 
 function vTests() {
@@ -420,6 +432,10 @@ function logManual() {
   });
 }
 /* ---------------- build your own exam ---------------- */
+// which chapters (units) are open on the topic maps; remembered on this device
+let UOPEN = {}; try { UOPEN = JSON.parse(localStorage.getItem("ibq_open") || "{}"); } catch (e) {}
+const saveOpen = () => { try { localStorage.setItem("ibq_open", JSON.stringify(UOPEN)); } catch (e) {} };
+document.addEventListener("toggle", e => { const d = e.target; if (d && d.classList && d.classList.contains("unitd")) { UOPEN[d.dataset.ukey] = d.open; saveOpen(); } }, true);
 const IBSUB = sid => (B.papers || []).some(p => (p.subject || "math") === sid);
 const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, retest: true, mins: "", name: "", draft: null };
 function exPool(nid) {
@@ -663,7 +679,7 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel],[data-tknow]");
+  const el = e.target.closest("[data-uopen],[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel],[data-tknow]");
   if (!el) return; const d = el.dataset;
   const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
   if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
@@ -682,6 +698,7 @@ document.addEventListener("click", e => {
     const doIt = () => { t.since = Date.now(); t.ticks = {}; t.upd = Date.now(); L.testsDirty = true; store(); queuePush(); render(); toast("Fresh start: every topic in this test is unticked"); };
     return t.since ? modal("Start this test over?", "All ticks and scores for this test go back to zero. Your normal progress, your attempts and your sheet stay as they are.", "Start over", doIt) : doIt(); }
   if (d.tq) { const sid = filt.__tsub; let sel = []; if (d.tq === "all") sel = ORDER[sid].slice(); if (d.tq === "core") sel = ORDER[sid].filter(n => NODE[n].core); if (d.tq === "watched") sel = ORDER[sid].filter(n => nodeStat(n).watchedN > 0); keepTestFields(); filt.__tsel = sel; return render(); }
+  if (d.uopen) { const [sid, v] = d.uopen.split(":"); for (const u of new Set(ORDER[sid].map(n => NODE[n].unit))) UOPEN[sid + "|" + u] = v === "1"; saveOpen(); return render(); }
   if (d.tunit) { const ns = ORDER[filt.__tsub].filter(n => NODE[n].unit === d.tunit), sel = new Set(filt.__tsel), all = ns.every(n => sel.has(n)); ns.forEach(n => all ? sel.delete(n) : sel.add(n)); keepTestFields(); filt.__tsel = [...sel]; return render(); }
   if (d.tsave) { const name = $("tname").value.trim() || "Untitled test", sel = filt.__tsel || []; if (!sel.length) return toast("Select at least one topic");
     let t = L.tests.find(x => x.id === d.tsave); if (!t) { t = { id: Date.now().toString(36), since: Date.now(), ticks: {} }; L.tests.push(t); }
@@ -753,7 +770,7 @@ document.addEventListener("change", e => {
   if (t.id === "shard") { L.set.hard = t.value === "1"; store(); return; }
   if (t.id === "simport" && t.files[0]) { t.files[0].text().then(s => { const x = JSON.parse(s); if (x.v !== 2) throw 0; L = Object.assign(blank(), x); store(); derive(); toast("Backup restored"); render(); }).catch(() => toast("That file isn't an IB Quest backup")); }
 });
-addEventListener("hashchange", () => { P = null; route = location.hash.slice(1) || "home"; if (!route.startsWith("te-")) { delete filt.__tsel; delete filt.__tsub; delete filt.__tf; } render(); restoreTestFields(); });
+addEventListener("hashchange", () => { P = null; route = location.hash.slice(1) || "home"; if (!route.startsWith("te-")) { delete filt.__tsel; delete filt.__tsub; delete filt.__tf; } if (!ST) return; render(); restoreTestFields(); });
 function restoreTestFields() { if (filt.__tf && $("tname")) { $("tname").value = filt.__tf.name; $("tdate").value = filt.__tf.date; } }
 const _render = render; render = function () { _render(); restoreTestFields(); };
 
@@ -785,7 +802,7 @@ async function boot() {
   // items whose main topic is this one come first; ones that only touch it come after
   for (const id in NODE) { const ib = NODE[id].ib; const main = ib.filter(q => q.n === id); NODE[id].ib = main.concat(ib.filter(q => q.n !== id)); }
   try { (await IDB.keys()).forEach(k => HAVE.add(k)); } catch (e) {}
-  L = load();
+  L = load(); migrateTests();
   L.sessions = L.sessions || [];
   for (const e of L.exams || []) if (!e.sid && !L.sessions.some(x => x.id === "x" + e.id)) L.sessions.push({ id: "x" + e.id, ts: e.ts, name: e.name, type: "exam", s: "math", att: [], sc: e.sc, mx: e.mx, time: e.time, mins: e.mins, ids: e.ids, topics: e.topics });
   if (!L.tests.length && !L.seeded) { L.tests = B.presets.map(p => ({ id: p.id, name: p.name, s: p.subject, date: "", nodes: p.nodes.slice(), upd: Date.now() })); L.seeded = true; L.testsDirty = true; store(); }

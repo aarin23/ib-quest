@@ -54,6 +54,13 @@ main{padding:26px 0 80px}
 .t-pd{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}.t-m{background:var(--good);color:#fff}.t-x{background:color-mix(in srgb,var(--coral) 16%,transparent);color:var(--coral)}
 .sub{padding:0;overflow:hidden}.sub .top{padding:16px 20px;color:#fff}.sub .top .num{font-size:36px}.sub .bd{padding:14px 20px;display:grid;gap:10px}
 .unit{margin-top:26px}.unit>.row{margin-bottom:8px}.unit h3{font:600 15px Inter}
+.theme{margin-top:30px;font-size:19px}
+details.unitd{margin-top:12px;background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:0 14px}
+details.unitd>summary{list-style:none;cursor:pointer;padding:14px 0;min-height:44px}
+details.unitd>summary::-webkit-details-marker{display:none}
+details.unitd>summary h3::before{content:"▸";display:inline-block;width:18px;color:var(--mute);transition:transform .15s}
+details.unitd[open]>summary h3::before{transform:rotate(90deg)}
+details.unitd[open]{padding-bottom:12px}
 .map{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border:1.5px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:8px;overflow:hidden}
 .map.locked{opacity:.6}
 .map>div{padding:12px 14px}.map .sheet{border-right:1.5px dashed var(--line)}
