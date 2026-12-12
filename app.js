@@ -12,7 +12,7 @@ const safeUrl = u => /^https:\/\//.test(u || "") ? esc(u) : "";
 const dkey = t => new Date(t).toLocaleDateString("sv");
 const today = () => dkey(Date.now());
 
-let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set();
+let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set(), GRP = {};   // GRP: subtopic groups of videos inside a topic, each with its own real IB set
 let L, ST, LIVE = null, P = null, route = "home", filt = {}, syncState = "off", tick = null;
 
 /* ---------------- storage ---------------- */
@@ -260,7 +260,7 @@ async function importFiles(files) {
   }
   return out;
 }
-function ibRun(nid) { const SQm = SQ(), qs = NODE[nid].ib.slice().sort((a, b) => (SQm[a.id] ? 1 : 0) - (SQm[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + NODE[nid].name, "topic"); }
+function ibRun(nid) { const N = NODE[nid] || GRP[nid], SQm = SQ(), qs = N.ib.slice().sort((a, b) => (SQm[a.id] ? 1 : 0) - (SQm[b.id] ? 1 : 0)); startRun(qs.map(q => q.id), "Real IB: " + N.name, "topic"); }
 function vPapers() {
   const all = Object.values(QS).filter(q => q.ib && (q.ib.L || !PAPER[q.ib.paper].qs.find(x => x.n === q.ib.q).parts.length)), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
@@ -312,8 +312,13 @@ function vHome() {
 function mapRow(nid) {
   const n = NODE[nid], s = nodeStat(nid), rows = rowsOf(nid), g = gate(nid), locked = g && L.set.hard;
   const multi = rows.length > 1;
+  const vrow = r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`;
+  // topics whose videos are grouped by subtopic (Physics): each group of videos has its own real IB questions
+  const vlist = n.groups ? n.groups.map(g => { const G = GRP[g.id], dn = G.ib.filter(q => SQ()[q.id]).length;
+      return `<div class="vgrp"><div class="row between"><b>${esc(g.name)}</b>${G.ib.length ? `<button class="sm" data-ibnode="${g.id}" title="Real IB questions on just this part of the topic">Real IB ${dn}/${G.ib.length}</button>` : `<span class="muted" style="font-size:12px">no real IB yet</span>`}</div>${g.rows.map(i => rows[i] ? vrow(rows[i]) : "").join("")}</div>`; }).join("")
+    : rows.map(vrow).join("");
   const sheet = multi
-    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Videos</summary>${rows.map(r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`).join("")}</details>`
+    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">${n.groups ? "Videos and real IB by subtopic" : "Videos"}</summary>${vlist}</details>`
     : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE && SCOPE.fresh ? "Gone over" : "Watched"}</label>` : ""}`;
   const kb = SCOPE ? `<button class="sm ${s.known ? "pri" : ""}" data-tknow="${esc(SCOPE.t.id + "|" + nid)}" title="Counts this topic as done for this test only">${s.known ? "✓ Confident (undo)" : "Mark as confident"}</button>` : "";
   const quest = n.qs.length
@@ -332,11 +337,10 @@ function vSubject(sid) {
   const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(IBSUB(sid) ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
   return `<div class="card" style="border-left:6px solid var(--${s.color})"><h1>${esc(s.name)}</h1><p class="muted" style="margin:8px 0 0">Left: your study sheet (videos, watched). Right: IB Quest (questions, status). Pass = every question tried and at least 75% of the marks. Mastered = 90% or more and still right on a spaced review.</p>
    <p style="margin:10px 0 0;font-size:15px">More practice: ${s.links.map(l => `<a href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(" · ")}</p></div>
-   <div class="row between" style="margin-top:14px"><div class="row">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div><div class="row"><button class="sm" data-uopen="${sid}:1">Open all chapters</button><button class="sm" data-uopen="${sid}:0">Close all</button></div></div>
+   <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div>
    <div class="colhead"><span>Study sheet</span><span>IB Quest</span></div>
-   ${(() => { let lastTheme = null; return units.map(u => { const ns = ORDER[sid].filter(n => NODE[n].unit === u && show(n)); if (!ns.length) return ""; const wq = ns.filter(n => NODE[n].qs.length), pd = wq.filter(n => nodeStat(n).passed).length;
-     const ibn = new Set(ns.flatMap(n => NODE[n].ib.map(q => q.id))).size, th = NODE[ns[0]].theme, head = th && th !== lastTheme ? `<h2 class="theme">${esc(th)}</h2>` : ""; lastTheme = th || lastTheme;
-     return `${head}<details class="unit unitd" data-ukey="${esc(sid + "|" + u)}" ${UOPEN[sid + "|" + u] ? "open" : ""}><summary class="row between"><h3>${esc(u)} <span class="muted" style="font-weight:400">· ${ns.length} topic${ns.length > 1 ? "s" : ""}</span></h3><span class="muted">${wq.length ? `${pd}/${wq.length} passed` : ""}${ibn ? `${wq.length ? " · " : ""}${ibn} real IB` : ""}</span></summary>${ns.map(mapRow).join("")}</details>`; }).join(""); })() || `<div class="empty">Nothing matches this filter.</div>`}`;
+   ${units.map(u => { const ns = ORDER[sid].filter(n => NODE[n].unit === u && show(n)); if (!ns.length) return ""; const wq = ns.filter(n => NODE[n].qs.length), pd = wq.filter(n => nodeStat(n).passed).length;
+     return `<div class="unit"><div class="row between"><h3>${esc(u)}</h3>${wq.length ? `<span class="muted">${pd}/${wq.length} passed</span>` : ""}</div>${ns.map(mapRow).join("")}</div>`; }).join("") || `<div class="empty">Nothing matches this filter.</div>`}`;
 }
 
 function vTests() {
@@ -785,17 +789,18 @@ async function boot() {
   for (const q of B.questions) { QS[q.id] = q; NODE[q.n].qs.push(q); }
   // A real IB item is listed under each of its topics, except that a Core topic only gets items that need nothing beyond Core,
   // so (say) a volume question that needs differentiation never shows up under "Volume and surface area".
-  const ibFile = (q, ns) => { const allCore = ns.every(n => NODE[n] && NODE[n].core); ns.forEach(n => NODE[n] && (!NODE[n].core || allCore) && NODE[n].ib.push(q)); };
+  for (const sb of B.subjects) for (const n of sb.nodes) for (const g of n.groups || []) GRP[g.id] = { id: g.id, name: g.name, node: n.id, ib: [] };
+  const ibFile = (q, ns, sub) => { (sub || []).forEach(g => GRP[g] && !GRP[g].ib.includes(q) && GRP[g].ib.push(q)); const allCore = ns.every(n => NODE[n] && NODE[n].core); ns.forEach(n => NODE[n] && (!NODE[n].core || allCore) && NODE[n].ib.push(q)); };
   for (const p of B.papers || []) {
     PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : p.id.includes("P1") ? "P1" : "P2";
     for (const x of p.qs) {
       QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: p.subject || "math", p: pp, m: x.m, d: pp === "P1" ? 2 : 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
-      if (!x.parts.length) ibFile(QS[`ib:${p.id}:${x.n}`], x.nodes);
+      if (!x.parts.length) ibFile(QS[`ib:${p.id}:${x.n}`], x.nodes, x.sub);
       let prev = [];
       for (const pt of x.parts) {
         const id = `ib:${p.id}:${x.n}${pt.L}`;
         const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: p.subject || "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : pp === "P1" ? 1 : 2, ib: { paper: p.id, q: x.n, L: pt.L, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
-        QS[id] = q; ibFile(q, pt.nodes); prev = prev.concat(pt.q);
+        QS[id] = q; ibFile(q, pt.nodes, pt.sub); prev = prev.concat(pt.q);
       }
     }
   }
