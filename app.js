@@ -619,7 +619,7 @@ function vPlay() {
   if (P.mode === "exam" && P.phase === "mark" && P.i >= P.ids.length) return vExamDone();
   if (P.i >= P.ids.length) return vDone();
   const q = QS[P.ids[P.i]], n = NODE[q.n], o = ST.q[q.id], sc = curScore();
-  const ms = q.ib ? `${q.ib.mc ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
+  const ms = q.ib ? `${q.ib.fix ? `<div class="warn" style="margin-bottom:8px">${esc(q.ib.fix)}</div>` : ""}${q.ib.mc ? `<div class="pdfv" id="pdfm"></div>` : `<div class="warn">No markscheme was provided for this paper. Mark it with your teacher's solutions.</div>`}<div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span><button class="sm" data-step="${Math.max(0, P.step - 1)}">−</button><input type="number" id="ibstep" min="0" max="${q.m}" value="${P.step}" style="width:90px"><button class="sm" data-step="${Math.min(q.m, P.step + 1)}">+</button><button class="sm" data-step="${q.m}">Full marks</button></div>` : q.pts ? q.pts.map((p, i) => `<label class="pt ${P.ticks.has(i) ? "" : "miss"}"><input type="checkbox" data-tick="${i}" ${P.ticks.has(i) ? "checked" : ""}><b>${esc(p.k)}</b><span>${esc(p.t)}</span></label>`).join("")
     : `<div>${q.a}</div><div class="row" style="margin-top:12px"><span class="muted">Marks you earned:</span>${Array.from({ length: q.m + 1 }, (_, k) => `<button class="sm ${P.step === k ? "pri" : ""}" data-step="${k}">${k}</button>`).join("")}</div>`;
   return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)}${P.mode === "exam" ? (P.phase === "sit" ? " · sitting" : " · marking") : ""} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="row"><div class="timer" id="tm"></div>${canPause() ? `<button class="sm" data-act="pause">Pause</button>` : ""}</div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
@@ -794,12 +794,12 @@ async function boot() {
   for (const p of B.papers || []) {
     PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : p.id.includes("P1") ? "P1" : "P2";
     for (const x of p.qs) {
-      QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: p.subject || "math", p: pp, m: x.m, d: pp === "P1" ? 2 : 3, ib: { paper: p.id, q: x.n, L: "", qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
+      QS[`ib:${p.id}:${x.n}`] = { id: `ib:${p.id}:${x.n}`, n: x.nodes[0], nodes: x.nodes, s: p.subject || "math", p: pp, m: x.m, d: pp === "P1" ? 2 : 3, ib: { paper: p.id, q: x.n, L: "", fix: x.fix, qc: x.full, mc: p.hasMs ? x.msall : null, stem: null, prev: [], title: x.title, label: p.label } };
       if (!x.parts.length) ibFile(QS[`ib:${p.id}:${x.n}`], x.nodes, x.sub);
       let prev = [];
       for (const pt of x.parts) {
         const id = `ib:${p.id}:${x.n}${pt.L}`;
-        const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: p.subject || "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : pp === "P1" ? 1 : 2, ib: { paper: p.id, q: x.n, L: pt.L, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
+        const q = { id, n: pt.nodes[0], nodes: pt.nodes, s: p.subject || "math", p: pp, m: pt.m, d: pp === "P3" ? 3 : pp === "P1" ? 1 : 2, ib: { paper: p.id, q: x.n, L: pt.L, fix: pt.fix || x.fix, qc: pt.q, mc: p.hasMs ? (pt.ms || x.msall) : null, stem: x.stem, prev: prev.slice(), title: x.title, label: p.label } };
         QS[id] = q; ibFile(q, pt.nodes, pt.sub); prev = prev.concat(pt.q);
       }
     }
