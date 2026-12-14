@@ -297,7 +297,8 @@ function nextUp0() {
 function vHome() {
   const td = ST.days[today()] || 0, g = L.set.goal, p = Math.min(1, td / g), R = 78, C = 2 * Math.PI * R, d = due(), nx = nextUp();
   const tests = L.tests.filter(t => daysLeft(t) === null || daysLeft(t) >= 0);
-  return `<div class="grid two"><div class="card"><h1>Today</h1><div class="list" style="margin-top:12px">
+  return `<div class="card" style="margin-bottom:16px"><div class="row"><input id="gsearch" type="search" autocomplete="off" placeholder="Search all subjects for a chapter, topic or video… (e.g. projectile, binomial, elasticity)" style="flex:1;min-width:220px"></div><div id="gsearchres" class="gsearchres"></div></div>
+  <div class="grid two"><div class="card"><h1>Today</h1><div class="list" style="margin-top:12px">
    <div class="row between"><div><div class="k">Reviews due</div><div class="v">${d.length ? `${d.length} question${d.length > 1 ? "s" : ""} to redo` : "Nothing due"}</div></div>${d.length ? `<button class="pri" data-act="reviews">Clear reviews</button>` : ""}</div>
    ${(() => { const r = retestList().filter(x => x.ready).length; return r ? `<div class="row between"><div><div class="k">Mistakes to retest</div><div class="v">${r} question${r > 1 ? "s" : ""} you lost marks on ${r > 1 ? "are" : "is"} ready</div></div><button data-hact="retest">Retest</button></div>` : ""; })()}
    <div class="row between"><div><div class="k">Up next${tests.length ? " for " + esc(tests[0].name) : ""}</div><div class="v">${nx ? esc(NODE[nx].name) : "Everything passed"}</div>${nx ? `<div class="muted">${esc(SUB[NODE[nx].s].name)} · ${esc(NODE[nx].unit)}</div>` : ""}</div>${nx ? `<button class="pri" data-node="${nx}">Practise</button>` : ""}</div>
@@ -333,15 +334,57 @@ function mapRow(nid) {
 }
 function vSubject(sid) {
   const s = SUB[sid], f = filt[sid] || "all", units = [...new Set(ORDER[sid].map(n => NODE[n].unit))];
-  const show = nid => { const n = NODE[nid], st = nodeStat(nid).st; return f === "all" || (f === "ib" && n.ib.length) || (f === "core" && n.core) || (f === "todo" && n.qs.length && !["pd", "m"].includes(st)) || (f === "q" && n.qs.length); };
+  const show = nid => { const n = NODE[nid], st = nodeStat(nid).st; if (sid === "math" && HIDECORE && n.core) return false; return f === "all" || (f === "ib" && n.ib.length) || (f === "core" && n.core) || (f === "todo" && n.qs.length && !["pd", "m"].includes(st)) || (f === "q" && n.qs.length); };
   const fl = [["all", "All"], ["q", "Has questions"], ["todo", "Not passed"]].concat(IBSUB(sid) ? [["ib", "Has real IB"]] : []).concat(sid === "math" ? [["core", "Core only"]] : []);
   return `<div class="card" style="border-left:6px solid var(--${s.color})"><h1>${esc(s.name)}</h1><p class="muted" style="margin:8px 0 0">Left: your study sheet (videos, watched). Right: IB Quest (questions, status). Pass = every question tried and at least 75% of the marks. Mastered = 90% or more and still right on a spaced review.</p>
    <p style="margin:10px 0 0;font-size:15px">More practice: ${s.links.map(l => `<a href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(" · ")}</p></div>
-   <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}</div>
+   <div class="row" style="margin-top:14px">${fl.map(([k, n]) => `<button class="sm ${f === k ? "pri" : ""}" data-filt="${sid}:${k}">${n}</button>`).join("")}${sid === "math" ? `<button class="sm ${HIDECORE ? "pri" : ""}" data-hidecore="1" title="Hide the Core (SL) topics and show only the HL ones">${HIDECORE ? "Core hidden ✓" : "Hide Core"}</button>` : ""}</div>
+   <div class="row" style="margin-top:10px"><input id="tsearch" data-sid="${sid}" type="search" autocomplete="off" placeholder="Search ${esc(s.name)} chapters, topics or videos…" value="${esc(SQT[sid] || "")}" style="flex:1;min-width:220px"><span class="muted" id="tsearchn"></span></div>
    <div class="colhead"><span>Study sheet</span><span>IB Quest</span></div>
    ${units.map(u => { const ns = ORDER[sid].filter(n => NODE[n].unit === u && show(n)); if (!ns.length) return ""; const wq = ns.filter(n => NODE[n].qs.length), pd = wq.filter(n => nodeStat(n).passed).length;
-     return `<div class="unit"><div class="row between"><h3>${esc(u)}</h3>${wq.length ? `<span class="muted">${pd}/${wq.length} passed</span>` : ""}</div>${ns.map(mapRow).join("")}</div>`; }).join("") || `<div class="empty">Nothing matches this filter.</div>`}`;
+     return `<div class="unit" data-unit="${esc(u)}"><div class="row between"><h3>${esc(u)}</h3>${wq.length ? `<span class="muted">${pd}/${wq.length} passed</span>` : ""}</div>${ns.map(mapRow).join("")}</div>`; }).join("") || `<div class="empty">Nothing matches this filter.</div>`}<div class="empty" id="tsearch0" style="display:none">No topics match your search. Try fewer or shorter words.</div>`;
 }
+
+// ---- topic search (subject pages and Home) ----
+let HIDECORE = false; try { HIDECORE = localStorage.getItem("ibq_hidecore") === "1"; } catch (e) {}
+const SQT = {};   // search text per subject page
+const norm = t => String(t || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9.%]+/g, " ");
+function nodeText(nid) { const n = NODE[nid]; return norm([n.name, n.unit, ...(n.rows || []).map(r => r.topic), ...(n.groups || []).map(g => g.name)].join(" ")); }
+// several words: if they appear together as a phrase somewhere ("theme c", "sine rule"), match that phrase; otherwise every word must appear
+function hitFn(q, nids) {
+  const nq = norm(q).trim().replace(/\s+/g, " "), toks = nq.split(" ").filter(Boolean);
+  if (!toks.length) return () => true;
+  const phrase = toks.length > 1 && nids.some(n => nodeText(n).includes(nq));
+  return nid => { const t = nodeText(nid); return phrase ? t.includes(nq) : toks.every(k => t.includes(k)); };
+}
+function applySearch(sid) {
+  const q = SQT[sid] || "", shown = [], nodeHit = hitFn(q, ORDER[sid]);
+  document.querySelectorAll("#view .unit[data-unit]").forEach(u => {
+    let any = false;
+    u.querySelectorAll(".map[id^='n-']").forEach(m => { const ok = nodeHit(m.id.slice(2)); m.style.display = ok ? "" : "none"; if (ok) { any = true; shown.push(m.id); } });
+    u.style.display = any ? "" : "none";
+  });
+  const n0 = $("tsearch0"), nn = $("tsearchn");
+  if (n0) { n0.style.display = q.trim() && !shown.length ? "" : "none"; n0.textContent = sid === "math" && HIDECORE ? "No topics match. Core topics are hidden right now; press \"Core hidden ✓\" to search them too." : "No topics match your search. Try fewer or shorter words."; }
+  if (nn) nn.textContent = q.trim() ? `${shown.length} topic${shown.length === 1 ? "" : "s"}` : "";
+}
+function globalHits(q) {
+  if (!norm(q).trim()) return [];
+  const out = [];
+  const all = Object.values(ORDER).flat(), hit = hitFn(q, all);
+  for (const nid of all) if (hit(nid)) out.push(nid);
+  return out;
+}
+function renderGlobal() {
+  const el = $("gsearchres"); if (!el) return; const q = $("gsearch").value, hits = globalHits(q);
+  el.innerHTML = !q.trim() ? "" : hits.length ? hits.slice(0, 40).map(nid => { const n = NODE[nid]; return `<a class="gres" href="#s-${n.s}" data-goto="${esc(nid)}"><b>${esc(n.name)}</b><span class="muted"> · ${esc(SUB[n.s].name)} · ${esc(n.unit)}</span></a>`; }).join("") + (hits.length > 40 ? `<div class="muted">…and ${hits.length - 40} more. Add another word to narrow it down.</div>` : "")
+    : `<div class="muted">No topics match.</div>`;
+}
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.id === "tsearch") { SQT[t.dataset.sid] = t.value; applySearch(t.dataset.sid); }
+  if (t.id === "gsearch") renderGlobal();
+});
 
 function vTests() {
   return `<div class="card"><div class="row between"><h1>Tests</h1><a class="btn pri" href="#te-new">New test</a></div><p class="muted">Pick the topics a test covers. You get every matching row from your sheet, all the questions, a readiness score and a day-by-day plan.</p></div>
@@ -664,9 +707,12 @@ function logPastPaper(nid) {
 }
 
 /* ---------------- render ---------------- */
+let GOTO = null;
 function render() {
   hud(); const v = $("view"), r = route;
   v.innerHTML = P ? vPlay() : r === "home" ? vHome() : r.startsWith("s-") && SUB[r.slice(2)] ? vSubject(r.slice(2)) : r === "tests" ? vTests() : r === "exam" ? vExam() : r.startsWith("te-") ? vTestEdit(r.slice(3)) : r.startsWith("t-") ? vTest(r.slice(2)) : r === "papers" ? vPapers() : r === "reviews" ? vReviews() : r === "log" ? vLog() : r === "history" ? vHistory() : r === "settings" ? vSettings() : vHome();
+  if (!P && r.startsWith("s-") && SUB[r.slice(2)]) { applySearch(r.slice(2));
+    if (GOTO) { const el = $("n-" + GOTO); GOTO = null; if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 2200); } } }
   clearInterval(tick);
   if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const b = QS[P.ids[P.i]].ib; if (b.stem) showCrops("pdfstem", b.paper, "q", b.stem); if (P.prev === P.ids[P.i] && b.prev.length) showCrops("pdfprev", b.paper, "q", b.prev); showCrops("pdfq", b.paper, "q", b.qc); if (P.shown && b.mc) showCrops("pdfm", b.paper, "ms", b.mc); }
   if (P && P.i < P.ids.length) {
@@ -684,7 +730,7 @@ function go(h) { P = null; if (location.hash.slice(1) !== h) location.hash = h; 
 
 /* ---------------- events ---------------- */
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-uopen],[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel],[data-tknow]");
+  const el = e.target.closest("[data-hidecore],[data-goto],[data-uopen],[data-act],[data-ibnode],[data-ibq],[data-fullpaper],[data-node],[data-pp],[data-filt],[data-retry],[data-cause],[data-step],[data-mock],[data-alltest],[data-tq],[data-tunit],[data-tsave],[data-tdel],[data-tfresh],[data-logf],[data-exact],[data-exq],[data-exunit],[data-exretake],[data-hact],[data-hs],[data-hsub],[data-exretake-s],[data-hdel],[data-tknow]");
   if (!el) return; const d = el.dataset;
   const curT = route.startsWith("t-") ? L.tests.find(x => x.id === route.slice(2)) : null;
   if (d.node) { e.preventDefault(); return curT ? inTest(curT, () => nodeRun(d.node)) : nodeRun(d.node); }
@@ -693,6 +739,8 @@ document.addEventListener("click", e => {
   if (d.fullpaper) { const p = PAPER[d.fullpaper]; return startRun(p.qs.map(x => `ib:${p.id}:${x.n}`), p.label + " (full paper)", "mock", p.mins * 60e3); }
   if (d.pp) return logPastPaper(d.pp);
   if (d.filt) { const [s, k] = d.filt.split(":"); filt[s] = k; return render(); }
+  if (d.hidecore) { HIDECORE = !HIDECORE; try { localStorage.setItem("ibq_hidecore", HIDECORE ? "1" : "0"); } catch (x) {} return render(); }
+  if (d.goto) { e.preventDefault(); const n = NODE[d.goto]; SQT[n.s] = ""; filt[n.s] = "all"; if (n.s === "math" && n.core) HIDECORE = false; GOTO = d.goto; location.hash = "#s-" + n.s; if (route === "s-" + n.s) { render(); } return; }
   if (d.logf) { filt.__log = d.logf; return render(); }
   if (d.retry) return startRun([d.retry], "Retry", "retry");
   if (d.cause) { const n = $("note") ? $("note").value : ""; P.cause = d.cause; render(); if ($("note")) $("note").value = n; return; }
