@@ -318,7 +318,7 @@ function mapRow(nid) {
       return `<div class="vgrp"><div class="row between"><b>${esc(g.name)}</b>${G.ib.length ? `<button class="sm" data-ibnode="${g.id}" title="Real IB questions on just this part of the topic">Real IB ${dn}/${G.ib.length}</button>` : `<span class="muted" style="font-size:12px">no real IB yet</span>`}</div>${g.rows.map(i => rows[i] ? vrow(rows[i]) : "").join("")}</div>`; }).join("")
     : rows.map(vrow).join("");
   const sheet = multi
-    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">${n.groups ? "Videos and real IB by subtopic" : "Videos"}</summary>${vlist}</details>`
+    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details class="vlist" data-vkey="${esc(nid)}" style="margin-top:6px" ${UOPEN["v|" + nid] ? "open" : ""}><summary class="muted" style="cursor:pointer">${n.groups ? "Videos and real IB by subtopic" : "Videos"}</summary>${vlist}</details>`
     : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE && SCOPE.fresh ? "Gone over" : "Watched"}</label>` : ""}`;
   const kb = SCOPE ? `<button class="sm ${s.known ? "pri" : ""}" data-tknow="${esc(SCOPE.t.id + "|" + nid)}" title="Counts this topic as done for this test only">${s.known ? "✓ Confident (undo)" : "Mark as confident"}</button>` : "";
   const quest = n.qs.length
@@ -439,7 +439,8 @@ function logManual() {
 // which chapters (units) are open on the topic maps; remembered on this device
 let UOPEN = {}; try { UOPEN = JSON.parse(localStorage.getItem("ibq_open") || "{}"); } catch (e) {}
 const saveOpen = () => { try { localStorage.setItem("ibq_open", JSON.stringify(UOPEN)); } catch (e) {} };
-document.addEventListener("toggle", e => { const d = e.target; if (d && d.classList && d.classList.contains("unitd")) { UOPEN[d.dataset.ukey] = d.open; saveOpen(); } }, true);
+document.addEventListener("toggle", e => { const d = e.target; if (d && d.classList && d.classList.contains("unitd")) { UOPEN[d.dataset.ukey] = d.open; saveOpen(); }
+  if (d && d.classList && d.classList.contains("vlist")) { UOPEN["v|" + d.dataset.vkey] = d.open; saveOpen(); } }, true);   // a topic's video list stays open while you tick videos
 const IBSUB = sid => (B.papers || []).some(p => (p.subject || "math") === sid);
 const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, retest: true, mins: "", name: "", draft: null };
 function exPool(nid) {
