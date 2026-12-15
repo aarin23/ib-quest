@@ -12,7 +12,7 @@ const safeUrl = u => /^https:\/\//.test(u || "") ? esc(u) : "";
 const dkey = t => new Date(t).toLocaleDateString("sv");
 const today = () => dkey(Date.now());
 
-let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set(), GRP = {};   // GRP: subtopic groups of videos inside a topic, each with its own real IB set
+let B, SUB = {}, NODE = {}, QS = {}, ORDER = {}, PAPER = {}, HAVE = new Set(), GRP = {}, CASE = {};   // GRP: subtopic groups of videos inside a topic, each with its own real IB set
 let L, ST, LIVE = null, P = null, route = "home", filt = {}, syncState = "off", tick = null;
 
 /* ---------------- storage ---------------- */
@@ -209,7 +209,7 @@ async function renderPage(key, p) {
 }
 async function showPages(elId, pid, kind, range) {
   const el = $(elId); if (!el) return; const key = pid + ":" + kind;
-  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
+  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : kind === "cs" ? "case study" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
   el.innerHTML = `<div class="muted">Loading pages…</div>`; const cs = [];
   try { for (let p = range[0]; p <= range[1]; p++) { const ck = key + ":" + p; if (!CANV.has(ck)) CANV.set(ck, await renderPage(key, p)); cs.push(CANV.get(ck)); } }
   catch (e) { el.innerHTML = `<div class="warn">Couldn't open this PDF. Try loading it again in Past papers.</div>`; return; }
@@ -217,7 +217,7 @@ async function showPages(elId, pid, kind, range) {
 }
 async function showCrops(elId, pid, kind, crops) {
   const el = $(elId); if (!el) return; const key = pid + ":" + kind;
-  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
+  if (!HAVE.has(key)) { el.innerHTML = `<div class="warn">This ${kind === "ms" ? "markscheme" : kind === "cs" ? "case study" : "question paper"} isn't loaded on this device yet. Add it in <a href="#papers">Past papers</a>.</div>`; return; }
   el.innerHTML = `<div class="muted">Loading…</div>`; const out = [];
   try {
     for (const [p, y0, y1, x0, x1] of crops) {
@@ -261,7 +261,10 @@ async function importFiles(files) {
       if (byHash) { const key = byHash.id + ":q"; await IDB.put(key, f); HAVE.add(key); DOCS.delete(key); [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k)); out.push(`${byHash.label}: question paper ✓`); continue; }
       const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise; let txt = "";
       for (let p = 1; p <= Math.min(3, doc.numPages); p++) { const tc = await (await doc.getPage(p)).getTextContent(); txt += " " + tc.items.map(i => i.str).join(" "); }
-      const norm = txt.replace(/[\s\u2013\u2014-]/g, ""), pap = B.papers.find(x => norm.includes(x.code) || (x.alt && norm.includes(x.alt))), ms = /markscheme/i.test(txt);
+      const norm = txt.replace(/[\s\u2013\u2014-]/g, "");
+      const cs = (B.cases || []).find(c => (c.code && norm.includes(c.code)) || (c.alt && norm.includes(c.alt)));
+      if (cs) { const key = cs.id + ":cs"; await IDB.put(key, f); HAVE.add(key); DOCS.delete(key); [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k)); out.push(`${cs.label} ✓`); continue; }
+      const pap = B.papers.find(x => norm.includes(x.code) || (x.alt && norm.includes(x.alt))), ms = /markscheme/i.test(norm) || (pap && ((pap.code && new RegExp(pap.code + "M(?![A-Za-z])").test(norm)) || (pap.alt && norm.includes(pap.alt + "/M"))));
       if (!pap) { out.push(`${f.name}: not recognised`); continue; }
       const key = pap.id + ":" + (ms ? "ms" : "q"); await IDB.put(key, f); HAVE.add(key); DOCS.delete(key);
       [...CANV.keys()].filter(k => k.startsWith(key + ":")).forEach(k => CANV.delete(k));
@@ -274,11 +277,11 @@ function ibRun(nid) { const N = NODE[nid] || GRP[nid], SQm = SQ(), qs = N.ib.sli
 function vPapers() {
   const all = Object.values(QS).filter(q => q.ib && (q.ib.L || !PAPER[q.ib.paper].qs.find(x => x.n === q.ib.q).parts.length)), done = all.filter(q => ST.q[q.id]).length;
   return `<div class="card"><h1>Past papers</h1><p class="muted">Real IB papers, shown page for page. The PDFs stay on this device: they're stored in this browser only and never uploaded. Load them once on each device you use.</p>
-  <label class="btn pri" style="margin-top:8px">Load PDFs (question papers and markschemes)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
+  <label class="btn pri" style="margin-top:8px">Load PDFs (question papers, markschemes and case studies)<input type="file" id="pdfin" accept="application/pdf" multiple hidden></label>
   <p class="muted" id="pdfres" style="white-space:pre-line"></p><p class="muted">${done}/${all.length} real IB questions done. Every question is split into its parts, each filed under the topics it tests. Each one is also listed under its topics on that subject's topic map. Multiple-choice questions show the answer letter from the markscheme when you reveal it.</p></div>
   ${B.papers.map((p, i) => { const hq = HAVE.has(p.id + ":q"), hm = HAVE.has(p.id + ":ms");
    const sub = p.subject || "math", head = i === 0 || (B.papers[i - 1].subject || "math") !== sub ? `<h1 style="margin-top:22px">${esc(SUB[sub].name)}</h1>` : "";
-   return `${head}<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span><button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
+   return `${head}<div class="card" style="margin-top:12px"><div class="row between"><h2>${esc(p.label)}</h2><div class="row"><span class="tag ${hq ? "t-pd" : "t-x"}">Paper ${hq ? "✓" : "missing"}</span><span class="tag ${!p.hasMs ? "" : hm ? "t-pd" : "t-x"}">${!p.hasMs ? "No markscheme provided" : hm ? "Markscheme ✓" : "Markscheme missing"}</span>${p.ctx && p.ctx.case ? `<span class="tag ${HAVE.has(p.ctx.case + ":cs") ? "t-pd" : "t-x"}">Case study ${HAVE.has(p.ctx.case + ":cs") ? "✓" : "missing"}</span>` : ""}<button class="sm pri" data-fullpaper="${p.id}" ${hq ? "" : "disabled"}>Full paper (${p.mins} min)</button></div></div>
    <div class="list" style="margin-top:8px">${p.qs.map(q => { const id = `ib:${p.id}:${q.n}`, o = ST.q[id]; return `<div class="row between"><div><b>Q${q.n}</b> · ${esc(q.title)} <span class="muted">(${q.m} marks)</span><div class="muted">${q.nodes.map(n => esc(NODE[n].name)).join(" · ")}</div></div><div class="row" style="margin-top:4px;gap:4px">${q.parts.map(pt => { const pid = id + pt.L, po = ST.q[pid]; return `<button class="sm ${po ? (po.sc === po.mx ? "t-pd" : "t-w") : ""}" title="${pt.m} marks: ${esc(pt.nodes.map(n => NODE[n].name).join(", "))}" data-ibq="${pid}">(${pt.L})</button>`; }).join("")}</div></div><div class="row">${o ? `<span class="muted">Last: ${o.sc}/${o.mx}</span>` : ""}<button class="sm" data-ibq="${id}">${q.parts.length ? "Whole question" : "Practise"}</button></div></div>`; }).join("")}</div></div>`; }).join("")}`;
 }
 
@@ -492,7 +495,12 @@ function logManual() {
 // which chapters (units) are open on the topic maps; remembered on this device
 let UOPEN = {}; try { UOPEN = JSON.parse(localStorage.getItem("ibq_open") || "{}"); } catch (e) {}
 const saveOpen = () => { try { localStorage.setItem("ibq_open", JSON.stringify(UOPEN)); } catch (e) {} };
-document.addEventListener("toggle", e => { const d = e.target; if (d && d.classList && d.classList.contains("unitd")) { UOPEN[d.dataset.ukey] = d.open; saveOpen(); }
+function showCtx(pid) {
+  const x = PAPER[pid].ctx; if (!x) return;
+  if (x.case) { const c = CASE[x.case]; showPages("pdfctx", c.id, "cs", c.pages); } else showCrops("pdfctx", pid, "q", x.crops);
+}
+document.addEventListener("toggle", e => { const d = e.target;
+  if (d && d.id === "ctxd" && P) { P.ctxOpen = d.open; if (d.open && P.i < P.ids.length && QS[P.ids[P.i]].ib) showCtx(QS[P.ids[P.i]].ib.paper); return; } if (d && d.classList && d.classList.contains("unitd")) { UOPEN[d.dataset.ukey] = d.open; saveOpen(); }
   if (d && d.classList && d.classList.contains("vlist")) { UOPEN["v|" + d.dataset.vkey] = d.open; saveOpen(); } }, true);   // a topic's video list stays open while you tick videos
 const IBSUB = sid => (B.papers || []).some(p => (p.subject || "math") === sid);
 const EX = { sub: "math", sel: [], per: 2, src: "ib", style: "any", fresh: true, retest: true, mins: "", name: "", draft: null };
@@ -678,7 +686,7 @@ function vPlay() {
   return `<div class="play"><div class="row between"><div><div class="muted">${esc(P.label)}${P.mode === "exam" ? (P.phase === "sit" ? " · sitting" : " · marking") : ""} · ${P.i + 1} of ${P.ids.length}</div><h2 style="margin-top:4px">${esc(n.name)}</h2></div><div class="row"><div class="timer" id="tm"></div>${canPause() ? `<button class="sm" data-act="pause">Pause</button>` : ""}</div></div>
   <div class="dots" style="margin:10px 0">${P.ids.map((_, k) => `<i class="${k < P.i ? P.res[k] : k === P.i ? "cur" : ""}"></i>`).join("")}</div>
   <div class="chips" style="margin-bottom:12px"><span class="chip" style="color:var(--${SUB[q.s].color});border-color:var(--${SUB[q.s].color})">${esc(SUB[q.s].name)}</span><span class="chip">${esc(q.p)}</span><span class="chip">${q.m} mark${q.m > 1 ? "s" : ""}</span><span class="chip">${pips(q.d)}</span><span class="chip">~${Math.max(1, Math.round(q.m * MPM[q.s]))} min</span>${o ? `<span class="chip">Last: ${o.sc}/${o.mx}</span>` : ""}</div>
-  ${q.ib ? `<div class="card qbody"><div class="row between" style="margin-bottom:8px"><div class="muted">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div><button class="sm" data-act="fs">${isFull() ? "Exit full screen" : "⛶ Full screen"}</button></div>${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
+  ${q.ib ? `<div class="card qbody"><div class="row between" style="margin-bottom:8px"><div class="muted">${esc(q.ib.label)} · Question ${q.ib.q}${q.ib.L ? `(${q.ib.L})` : ""} · ${q.m} mark${q.m > 1 ? "s" : ""} · ${esc(q.ib.title)}</div><button class="sm" data-act="fs">${isFull() ? "Exit full screen" : "⛶ Full screen"}</button></div>${PAPER[q.ib.paper].ctx ? `<details class="ctxd" id="ctxd" ${P.ctxOpen ? "open" : ""}><summary>📄 ${PAPER[q.ib.paper].ctx.case ? "Case study" : "The case"} (the questions refer to it)</summary><div class="pdfv" id="pdfctx"></div></details>` : ""}${q.ib.stem ? `<div class="pdfv" id="pdfstem"></div>${q.ib.prev.length ? `<button class="sm" data-act="prev" style="margin:2px 0 10px">${P.prev === q.id ? "Hide" : "Show"} earlier parts ${q.ib.L === "b" ? "(a)" : "(a)–(" + String.fromCharCode(q.ib.L.charCodeAt(0) - 1) + ")"}</button>${P.prev === q.id ? `<div class="pdfv dim" id="pdfprev"></div>` : ""}` : ""}<div class="pdfsep">Part (${q.ib.L})</div>` : ""}<div class="pdfv" id="pdfq"></div></div>` : `<div class="card qbody">${q.q}</div>`}
   ${P.mode === "exam" && P.phase === "sit" ? `<p class="muted">Exam conditions: answer on paper, no markscheme yet. Move freely between questions.</p><div class="row"><button data-exact="prevq" ${P.i ? "" : "disabled"}>← Previous</button>${P.i < P.ids.length - 1 ? `<button class="pri" data-exact="nextq">Next →</button>` : ""}<button ${P.i === P.ids.length - 1 ? `class="pri"` : ""} data-exact="finish">Finish &amp; mark</button><button data-exact="quitexam">Quit exam</button></div>`
   : !P.shown ? `<p class="muted">Answer on paper first, like in the exam. Then mark yourself honestly.</p><div class="row"><button class="pri" data-act="show">Show markscheme</button><button data-act="skip">Skip</button><button data-act="quit">End run</button></div>`
   : `${(() => { const w = L.attempts.filter(a => a.q === q.id && a.sc < a.mx).pop(); return w ? `<div class="warn" style="margin-bottom:10px">Last time: ${w.sc}/${w.mx}, ${esc(w.c || "no cause")}${w.note ? ": " + esc(w.note) : ""}${w.miss ? `. Missing: ${esc(w.miss)}` : ""}</div>` : ""; })()}<div class="ms"><div class="row between"><h3>Markscheme${q.pts ? ": tick every mark you earned" : ""}</h3><span class="score">${sc}/${q.m}</span></div>${q.pts ? `<div class="row" style="margin:6px 0"><button class="sm" data-act="allpts">All correct</button><button class="sm" data-act="nopts">None</button></div>` : ""}${ms}</div>
@@ -724,7 +732,7 @@ function render() {
   if (!P && r.startsWith("s-") && SUB[r.slice(2)]) { applySearch(r.slice(2));
     if (GOTO) { const el = $("n-" + GOTO); GOTO = null; if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 2200); } } }
   clearInterval(tick);
-  if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const b = QS[P.ids[P.i]].ib; if (b.stem) showCrops("pdfstem", b.paper, "q", b.stem); if (P.prev === P.ids[P.i] && b.prev.length) showCrops("pdfprev", b.paper, "q", b.prev); showCrops("pdfq", b.paper, "q", b.qc); if (P.shown && b.mc) showCrops("pdfm", b.paper, "ms", b.mc); }
+  if (P && P.i < P.ids.length && QS[P.ids[P.i]].ib) { const b = QS[P.ids[P.i]].ib; if (b.stem) showCrops("pdfstem", b.paper, "q", b.stem); if (P.prev === P.ids[P.i] && b.prev.length) showCrops("pdfprev", b.paper, "q", b.prev); showCrops("pdfq", b.paper, "q", b.qc); if (P.shown && b.mc) showCrops("pdfm", b.paper, "ms", b.mc); if (P.ctxOpen) showCtx(b.paper); }
   if (P && P.i < P.ids.length) {
     const q = QS[P.ids[P.i]], cd = P.mode === "mock" || (P.mode === "exam" && P.phase === "sit"), lim = cd ? P.limit : q.m * MPM[q.s] * 60e3;
     const upd = () => { const el = $("tm"); if (!el) { clearInterval(tick); return; } if (P.mode === "exam" && P.phase === "mark") { el.textContent = ""; return; }
@@ -850,6 +858,7 @@ async function boot() {
   // so (say) a volume question that needs differentiation never shows up under "Volume and surface area".
   for (const sb of B.subjects) for (const n of sb.nodes) for (const g of n.groups || []) GRP[g.id] = { id: g.id, name: g.name, node: n.id, ib: [] };
   const ibFile = (q, ns, sub) => { (sub || []).forEach(g => GRP[g] && !GRP[g].ib.includes(q) && GRP[g].ib.push(q)); const allCore = ns.every(n => NODE[n] && NODE[n].core); ns.forEach(n => NODE[n] && (!NODE[n].core || allCore) && NODE[n].ib.push(q)); };
+  for (const c of B.cases || []) CASE[c.id] = c;
   for (const p of B.papers || []) {
     PAPER[p.id] = p; const pp = p.id.includes("P3") ? "P3" : p.id.includes("P1") ? "P1" : "P2";
     for (const x of p.qs) {
