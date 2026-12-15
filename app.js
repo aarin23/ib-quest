@@ -70,13 +70,23 @@ function globalStat(nid) { const sv = SCOPE; SCOPE = null; try { return nodeStat
 
 /* ---------------- node logic ---------------- */
 function rowKey(tab, topic) { return tab + "|" + topic; }
+// Videos that turned out to be locked (members only). The sheet keeps its own row and tick; the app shows a free replacement.
+// Keyed by the YouTube id of the locked video.
+const VFIX = {
+  "j0WWzE11F0s": { label: "B.1 Heat exchange and calorimetry: final temperature problems [Organic Chemistry Tutor]", u: "https://www.youtube.com/watch?v=lxMwyxvSqgk" },
+};
+const ytId = u => { const m = String(u || "").match(/(?:v=|youtu\.be\/)([\w-]{11})/); return m ? m[1] : ""; };
+function fixVids(topic, v) {
+  const hit = (v || []).map(x => VFIX[ytId(x.u)]).find(Boolean);
+  return hit ? { label: hit.label, v: [{ t: "Video", u: hit.u }] } : { label: topic, v };
+}
 function rowsOf(nid) {
   const n = NODE[nid], tab = SUB[n.s].tab;
   return n.rows.map(r => {
     const k = rowKey(tab, r.topic), live = LIVE && LIVE[k];
     const done = SCOPE && SCOPE.fresh ? !!(SCOPE.t.ticks || {})[k] : k in L.watched ? L.watched[k] : live ? live.done : false;
-    const v = live && live.v.length ? live.v : r.v;
-    return { topic: r.topic, k, done, v };
+    const f = fixVids(r.topic, live && live.v.length ? live.v : r.v);
+    return { topic: r.topic, label: f.label, k, done, v: f.v };
   });
 }
 function nodeStat(nid) {
@@ -313,7 +323,7 @@ function vHome() {
 function mapRow(nid) {
   const n = NODE[nid], s = nodeStat(nid), rows = rowsOf(nid), g = gate(nid), locked = g && L.set.hard;
   const multi = rows.length > 1;
-  const vrow = r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`;
+  const vrow = r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.label || r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`;
   // topics whose videos are grouped by subtopic (Physics): each group of videos has its own real IB questions
   const vlist = n.groups ? n.groups.map(g => { const G = GRP[g.id], dn = G.ib.filter(q => SQ()[q.id]).length;
       return `<div class="vgrp"><div class="row between"><b>${esc(g.name)}</b>${G.ib.length ? `<button class="sm" data-ibnode="${g.id}" title="Real IB questions on just this part of the topic">Real IB ${dn}/${G.ib.length}</button>` : `<span class="muted" style="font-size:12px">no real IB yet</span>`}</div>${g.rows.map(i => rows[i] ? vrow(rows[i]) : "").join("")}</div>`; }).join("")
