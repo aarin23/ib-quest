@@ -73,7 +73,7 @@ function rowKey(tab, topic) { return tab + "|" + topic; }
 // Videos that turned out to be locked (members only). The sheet keeps its own row and tick; the app shows a free replacement.
 // Keyed by the YouTube id of the locked video.
 const VFIX = {
-  "j0WWzE11F0s": { label: "B.1 Heat exchange and calorimetry: final temperature problems [Organic Chemistry Tutor]", u: "https://www.youtube.com/watch?v=lxMwyxvSqgk" },
+  "j0WWzE11F0s": { label: "B.1 Heat exchange and calorimetry: heat lost = heat gained, IB calorimeter problem [Dr. Brown, IB Physics]", u: "https://www.youtube.com/watch?v=TO8q5jr54Js&t=962s" },
 };
 const ytId = u => { const m = String(u || "").match(/(?:v=|youtu\.be\/)([\w-]{11})/); return m ? m[1] : ""; };
 function fixVids(topic, v) {
