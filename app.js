@@ -4,7 +4,7 @@
 const CAUSES = ["Concept gap", "Set-up / which formula", "Careless slip", "Calculator / GDC", "Command term / wording", "Diagram / labels", "Ran out of time"];
 const TIPS = {"Concept gap":"rewatch the topic video, then redo 3 easy questions the same day.","Set-up / which formula":"before calculating, write the knowns, the unknown and the formula that links them.","Careless slip":"re-read the question and check units, signs and 3 s.f. before moving on.","Calculator / GDC":"drill the exact button sequence until it's automatic.","Command term / wording":"underline the command term (show, hence, justify) before writing.","Diagram / labels":"redraw the diagram from a blank page, fully labelled, in under a minute.","Ran out of time":"do timed sets at about 1 minute per mark."};
 const TITLES = [[1,"Fresher"],[3,"Grinder"],[5,"Scholar"],[8,"Examiner"],[12,"Seven-seeker"],[16,"45-pointer"]];
-const DAY = 864e5, BOX = [1,3,7,21,60], MPM = {math:1.1, phys:1.3, econ:2};
+const DAY = 864e5, BOX = [1,3,7,21,60], MPM = {math:1.1, phys:1.3, econ:2, bus:2};
 const STATUS = {ns:["Not started","t-ns"], w:["Watched","t-w"], pg:["Practising","t-pg"], pd:["Practised","t-pd"], m:["Mastered","t-m"], k:["Confident ✓","t-m"], nq:["No questions yet","t-ns"]};
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -86,7 +86,7 @@ function rowsOf(nid) {
     const k = rowKey(tab, r.topic), live = LIVE && LIVE[k];
     const done = SCOPE && SCOPE.fresh ? !!(SCOPE.t.ticks || {})[k] : k in L.watched ? L.watched[k] : live ? live.done : false;
     const f = fixVids(r.topic, live && live.v.length ? live.v : r.v);
-    return { topic: r.topic, label: f.label, k, done, v: f.v };
+    return { topic: r.topic, label: f.label, kind: r.kind, k, done, v: f.v };
   });
 }
 function nodeStat(nid) {
@@ -323,13 +323,13 @@ function vHome() {
 function mapRow(nid) {
   const n = NODE[nid], s = nodeStat(nid), rows = rowsOf(nid), g = gate(nid), locked = g && L.set.hard;
   const multi = rows.length > 1;
-  const vrow = r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${esc(r.label || r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`;
+  const vrow = r => `<div class="row" style="margin-top:6px"><label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + r.k)}"` : `data-watch="${esc(r.k)}"`} ${r.done ? "checked" : ""}> <span>${r.kind ? `<span class="tag t-ns" style="margin-right:6px">${esc(r.kind)}</span>` : ""}${esc(r.label || r.topic)}</span></label>${r.v.map(v => safeUrl(v.u) ? `<a class="muted" href="${safeUrl(v.u)}" target="_blank" rel="noopener">▶</a>` : "").join("")}</div>`;
   // topics whose videos are grouped by subtopic (Physics): each group of videos has its own real IB questions
   const vlist = n.groups ? n.groups.map(g => { const G = GRP[g.id], dn = G.ib.filter(q => SQ()[q.id]).length;
       return `<div class="vgrp"><div class="row between"><b>${esc(g.name)}</b>${G.ib.length ? `<button class="sm" data-ibnode="${g.id}" title="Real IB questions on just this part of the topic">Real IB ${dn}/${G.ib.length}</button>` : `<span class="muted" style="font-size:12px">no real IB yet</span>`}</div>${g.rows.map(i => rows[i] ? vrow(rows[i]) : "").join("")}</div>`; }).join("")
     : rows.map(vrow).join("");
   const sheet = multi
-    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details class="vlist" data-vkey="${esc(nid)}" style="margin-top:6px" ${UOPEN["v|" + nid] ? "open" : ""}><summary class="muted" style="cursor:pointer">${n.groups ? "Videos and real IB by subtopic" : "Videos"}</summary>${vlist}</details>`
+    ? `<div class="tp">${esc(n.name)}</div><div class="muted">${s.watchedN}/${s.rowsN} ${SCOPE && SCOPE.fresh ? "gone over" : "videos watched"}</div><details class="vlist" data-vkey="${esc(nid)}" style="margin-top:6px" ${UOPEN["v|" + nid] ? "open" : ""}><summary class="muted" style="cursor:pointer">${n.groups ? "Videos and real IB by subtopic" : "Videos"}</summary>${vlist}</details>${n.read && safeUrl(n.read) ? `<div style="margin-top:6px"><a class="muted" href="${safeUrl(n.read)}" target="_blank" rel="noopener">📖 Read it in Kognity</a></div>` : ""}`
     : `<div class="tp">${esc(n.name)}</div><div class="vids">${(rows[0] ? rows[0].v : []).map((v, i) => safeUrl(v.u) ? `<a href="${safeUrl(v.u)}" target="_blank" rel="noopener" title="${esc(v.t)}">▶ ${i ? "Go deeper" : "Video"}</a>` : "").join("")}</div>${rows[0] ? `<label class="chk"><input type="checkbox" ${SCOPE && SCOPE.fresh ? `data-twatch="${esc(SCOPE.t.id + "|" + rows[0].k)}"` : `data-watch="${esc(rows[0].k)}"`} ${rows[0].done ? "checked" : ""}> ${SCOPE && SCOPE.fresh ? "Gone over" : "Watched"}</label>` : ""}`;
   const kb = SCOPE ? `<button class="sm ${s.known ? "pri" : ""}" data-tknow="${esc(SCOPE.t.id + "|" + nid)}" title="Counts this topic as done for this test only">${s.known ? "✓ Confident (undo)" : "Mark as confident"}</button>` : "";
   const quest = n.qs.length
